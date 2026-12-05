@@ -14,6 +14,7 @@ VIEWPORTS = [
     (360, 800, "mobile-360"),
     (390, 844, "mobile-390"),
     (1280, 800, "desktop-1280"),
+    (1440, 900, "desktop-1440"),
 ]
 TOOL_IDS = ["searchWrap", "bBack", "bReset", "bSources", "bSpin", "bPresent"]
 
@@ -50,6 +51,7 @@ def layout_metrics():
       }
       return {
         W, H,
+        spheres: Object.keys(PWM_EXPLORER.inst).map(key => ({key, box: PWM_EXPLORER.sphereScreen(key)})).filter(x => x.box),
         scrollW: Math.max(de.scrollWidth, b.scrollWidth),
         clientW: de.clientWidth,
         subtitle: (document.getElementById('subtitle') || {}).textContent || '',
@@ -131,6 +133,15 @@ def main():
         results = [run_viewport(p, w, h, name) for w, h, name in VIEWPORTS]
     for r in results:
         info = r["info"]
+        if r["w"] > 600:
+            obstacles = [info["header"], info["tools"]["hint"]]
+            for sphere in info["spheres"]:
+                for obstacle in obstacles:
+                    if (obstacle["visible"] and obstacle["opacity"] > 0.05 and
+                        obstacle["right"] > 0 and obstacle["left"] < r["w"] and
+                        obstacle["bottom"] > 0 and obstacle["top"] < r["h"] and
+                        overlap(sphere["box"], obstacle)):
+                        problems.append((r["name"], "sphere/chrome overlap", sphere["key"], obstacle["id"]))
         for state, metrics in (("hub", info), ("details", r["details_info"])):
             labels = metrics["labels"]
             for i, a in enumerate(labels):
@@ -144,6 +155,8 @@ def main():
                 problems.append((r["name"], state, "layout overflow or toolbar overlap"))
             if metrics["presentation"] or metrics.get("touring") or metrics["classes"] != 244 or "0.10" not in str(metrics["version"]):
                 problems.append((r["name"], state, "mode or counts", metrics.get("presentation"), metrics.get("touring"), metrics.get("version"), metrics.get("classes")))
+        if r["w"] > 600 and r["details_info"]["tools"]["hint"]["opacity"] > 0.05:
+            problems.append((r["name"], "hint did not fade after navigation"))
         if r["errs"]:
             problems.append((r["name"], "errors", r["errs"]))
         if r["reqs"]:
