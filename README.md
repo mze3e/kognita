@@ -1015,6 +1015,6 @@ kognita.adapters     provider-backed embedders                 [openai]
 
 ## Status
 
-**Alpha.** v0.6.1 is on PyPI. See the [changelog](CHANGELOG.md) for what changed and [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
+**Alpha.** v0.9.0 is on PyPI, and `@kognita/verify` 0.9.0 is on npm. See the [changelog](CHANGELOG.md) for what changed and [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
 
 MIT licensed.
