@@ -32,6 +32,7 @@ It is the data model that Kognita's controls map to. Each Kognita concept it car
 | `examples/pwm-example.ttl` | Synthetic data for a fictional firm: one client journey end to end, and every class and property |
 | `examples/pwm-example-invalid.ttl` | Negative fixture records and their supporting records |
 | `tools/`, `tests/` | Build, integrity checks, validation and tests |
+| `explorer/` | Self-contained [3D explorer](explorer/pwm-ontology-explorer.html), with [README](explorer/README.md) |
 
 IRIs: ontology `https://ahmedmuzammil.com/ontology/pwm`, version `https://ahmedmuzammil.com/ontology/pwm/0.10` (resolves to the Turtle file), namespace `https://ahmedmuzammil.com/ontology/pwm#` (each term resolves to its entry on the web page). Shapes use `https://ahmedmuzammil.com/ontology/pwm/0.10/pwm-shapes.ttl` as their version IRI; the unversioned `https://ahmedmuzammil.com/ontology/pwm/shapes` is the latest pointer.
 
