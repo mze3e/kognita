@@ -28,4 +28,4 @@ Kognita 0.9.0 renamed identifiers and values to US English (see the `[0.9.0]` an
 
 - The two tests in `tests/test_gateway_overhead.py` can fail in a constrained cloud sandbox. They are not skipped in GitHub CI, and the passing main run at `ec77dc0` includes them. A local sandbox may also skip tests needing Postgres 16, the TypeScript verifier or optional extras; CI covers those paths.
 - `tools/gen_module12.py` and `tools/gen_module13.py` generate parts of the ontology, shapes, examples and negative fixtures. Edit the generators, then run the sequence in the README rather than editing generated blocks.
-- The shape-count assertions in `tests/test_review_regressions.py` are literals; update them when shapes or fixtures change. The build prints the numbers.
+- The shape-count assertions in `docs/ontology/pwm/tests/test_review_regressions.py` are literals; update them when shapes or fixtures change. The build prints the numbers.
