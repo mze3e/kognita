@@ -974,7 +974,7 @@ Kognita governs policies, guidelines and governance records: the rules, the regi
 
 ## Domain ontology
 
-[docs/ontology/pwm](docs/ontology/pwm) holds the Private Wealth Management Ontology (draft 0.2): a generic, FIBO-aligned data model for private banking and the AI that works on it, with SHACL rules for the controls in this roadmap. Every term cites its standard, regulation or roadmap item.
+[docs/ontology/pwm](docs/ontology/pwm) holds the Private Wealth Management Ontology (draft 0.10, dated 19 November 2026): a generic, FIBO-aligned data model for private banking and the AI that works on it, with 244 classes, 659 properties, 79 code lists, 186 written rules and 288 node shapes. Every term cites its standard, regulation or roadmap item. The live page is https://ahmedmuzammil.com/ontology/pwm.
 
 ## Layout
 
