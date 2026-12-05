@@ -30,9 +30,10 @@ def layout_metrics():
         if (!el) return null;
         const r = el.getBoundingClientRect();
         const s = getComputedStyle(el);
-        return {id: el.id || el.className, x: r.x, y: r.y, w: r.width, h: r.height,
+        return {id: el.id || el.className, text: (el.textContent || '').trim(),
+          x: r.x, y: r.y, w: r.width, h: r.height,
           left: r.left, right: r.right, top: r.top, bottom: r.bottom,
-          display: s.display, visibility: s.visibility,
+          display: s.display, visibility: s.visibility, opacity: parseFloat(s.opacity),
           visible: s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0};
       };
       const ids = ['searchWrap','search','bBack','bReset','bSources','bSpin','bPresent','legendToggle','legend','panel','hint','phint','mobileExitPresent'];
@@ -53,6 +54,9 @@ def layout_metrics():
         clientW: de.clientWidth,
         subtitle: (document.getElementById('subtitle') || {}).textContent || '',
         presentation: !!(window.PWM_DATA && PWM_DATA.meta && PWM_DATA.meta.presentation),
+        touring: window.PWM_EXPLORER.presenting(),
+        labels: [...document.querySelectorAll('.lbl, .rel')].map(box).filter(x => x.visible && x.opacity > 0.05),
+        chrome: [header, box(document.getElementById('panel')), box(document.getElementById('legend')), box(document.getElementById('legendToggle'))].filter(x => x && x.visible && x.opacity > 0.05 && x.right > 0 && x.left < W && x.bottom > 0 && x.top < H),
         version: window.PWM_DATA && PWM_DATA.meta && PWM_DATA.meta.version,
         classes: window.PWM_DATA && PWM_DATA.meta && PWM_DATA.meta.classes,
         overflowers,
@@ -102,35 +106,22 @@ def run_viewport(p, w, h, name):
     hits = tool_overlap(info)
     if hits:
         print(" overlaps", [(a, b) for a, b, *_ in hits])
-    # open panel and legend (mobile) and re-check overflow
-    if w <= 600:
-        pg.click("#legendToggle")
-        pg.wait_for_timeout(300)
-        pg.evaluate("PWM_EXPLORER.pick('hub'); document.getElementById('panel').classList.add('open')")
-        pg.wait_for_timeout(500)
-        open_info = pg.evaluate(layout_metrics())
-        if open_info["overflowers"]:
-            print(" overflowers with panel/legend open", open_info["overflowers"])
-        info_open = open_info
-    else:
-        # desktop: panel should be 440, legend visible, toggle hidden, search ~270, brand and tools same row
-        info_open = info
-        pg.evaluate("PWM_EXPLORER.pick('hub')")
-        pg.wait_for_timeout(400)
-        # open panel via API-equivalent
-        pg.evaluate("document.getElementById('bSources')")  # no-op keep
-    pg.screenshot(path=str(SHOTS / f"screenshot-{name}-open.png"))
+    pg.evaluate("PWM_EXPLORER.goTo('c:parties')")
+    pg.wait_for_timeout(3000)
+    details_info = pg.evaluate(layout_metrics())
+    print(name, "details labels", [l["text"] for l in details_info["labels"]])
+    pg.screenshot(path=str(SHOTS / f"screenshot-{name}-details.png"))
     br.close()
     return {
         "name": name,
         "w": w,
         "h": h,
         "info": info,
-        "info_open": info_open if w <= 600 else info,
+        "details_info": details_info,
         "errs": errs,
         "reqs": reqs,
         "hits": hits,
-        "overflowers": info["overflowers"] + (info_open["overflowers"] if w <= 600 else []),
+        "overflowers": info["overflowers"],
     }
 
 
@@ -140,6 +131,19 @@ def main():
         results = [run_viewport(p, w, h, name) for w, h, name in VIEWPORTS]
     for r in results:
         info = r["info"]
+        for state, metrics in (("hub", info), ("details", r["details_info"])):
+            labels = metrics["labels"]
+            for i, a in enumerate(labels):
+                for b in labels[i + 1:]:
+                    if overlap(a, b):
+                        problems.append((r["name"], state, "label overlap", a.get("text"), b.get("text"), round(a["left"]), round(a["top"]), round(b["left"]), round(b["top"])))
+                for b in metrics["chrome"]:
+                    if overlap(a, b):
+                        problems.append((r["name"], state, "label/chrome overlap", a.get("text"), b.get("id") or b.get("text")))
+            if metrics["scrollW"] > metrics["clientW"] + 1 or tool_overlap(metrics):
+                problems.append((r["name"], state, "layout overflow or toolbar overlap"))
+            if metrics["presentation"] or metrics.get("touring") or metrics["classes"] != 244 or "0.10" not in str(metrics["version"]):
+                problems.append((r["name"], state, "mode or counts", metrics.get("presentation"), metrics.get("touring"), metrics.get("version"), metrics.get("classes")))
         if r["errs"]:
             problems.append((r["name"], "errors", r["errs"]))
         if r["reqs"]:
