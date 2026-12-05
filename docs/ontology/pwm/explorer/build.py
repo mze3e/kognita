@@ -5,7 +5,7 @@ B = Path(__file__).resolve().parent
 V = B / 'vendor' / 'three-r147'
 vend = ['three.min.js', 'OrbitControls.js', 'CopyShader.js', 'LuminosityHighPassShader.js',
         'EffectComposer.js', 'RenderPass.js', 'ShaderPass.js', 'MaskPass.js', 'UnrealBloomPass.js']
-lic = (V / 'LICENSE').read_text(encoding='utf-8').replace('--', '—')
+lic = (V / 'LICENSE').read_text(encoding='utf-8').replace('--', '\u2014')
 vs = '<!--\nthree.js r147 is included under the MIT License.\n%s\n-->\n' % lic
 for f in vend:
   s = (V / f).read_text(encoding='utf-8')
