@@ -125,6 +125,31 @@ body.present #legend{opacity:.88;background:rgba(8,18,38,.7)}
 body.present #phint{bottom:auto;top:22px}
 body.present.nocursor,body.present.nocursor *{cursor:none!important}
 body.present.nocursor #tip{display:none!important}
+#legendToggle,#mobileExitPresent{display:none}
+@media (max-width:600px){
+ header{top:10px;left:10px;right:10px;display:block}
+ .brand h1{font-size:18px}.brand .sub{font-size:11px;margin-top:1px}
+ #crumbs{margin-top:4px;font-size:11px;max-height:48px;overflow:auto}
+ #crumbs button{padding:2px 6px}
+ .tools{margin:6px 0 0;gap:4px;flex-wrap:wrap;width:100%}
+ #searchWrap{flex:1 0 100%;min-width:0}
+ #search{box-sizing:border-box;width:100%;min-width:0}
+ .tools .btn,#bPresent{box-sizing:border-box;font-size:11px;padding:6px 7px;flex:1 1 calc(33.33% - 4px);min-width:0;text-align:center;white-space:nowrap}
+ .btn kbd{display:none}
+ #panel,body.present #panel{box-sizing:border-box;top:auto;left:0;right:0;bottom:0;width:100%;max-height:58vh;padding:16px 16px 24px;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;transform:translateY(100%);z-index:7;overflow-wrap:break-word}
+ #panel.open{transform:none} #panel .close{position:sticky;top:0;float:right;z-index:1}
+ body.present #mobileExitPresent{display:block;position:fixed;right:10px;bottom:10px;z-index:8}
+ #legendToggle{display:block;position:fixed;left:10px;bottom:10px;z-index:4}
+ #legend{display:none;left:10px;right:10px;bottom:52px;width:auto!important;min-width:0;max-height:45vh;overflow-y:auto;padding:10px}
+ #legend.mobile-open{display:block} #legendGrip{display:none}
+ #legendBody{gap:6px 10px} #legend .lab.gap{margin-left:0;padding-left:0;border:0}
+ #hint{display:none} #phint{box-sizing:border-box;max-width:calc(100vw - 20px);white-space:normal;text-align:center;font-size:11px}
+ #modal .box{box-sizing:border-box;width:calc(100% - 20px);padding:18px;overflow-wrap:anywhere}
+ #modal .grid{grid-template-columns:minmax(0,1fr)} #modal h2{padding-right:75px;font-size:21px}
+ #modal .close{top:12px;right:12px} #modal .card{min-width:0}
+ .lbl.k-hub{font-size:16px}.lbl.k-cluster{font-size:12px}.lbl.k-sub{font-size:11px}.lbl.k-class{font-size:10px}.lbl.focus{font-size:13px}.rel{font-size:9px}
+ #tip{box-sizing:border-box;max-width:calc(100vw - 20px)}
+}
 </style>
 </head>
 <body>
@@ -150,6 +175,8 @@ body.present.nocursor #tip{display:none!important}
   </div>
 </header>
 <aside id="panel"><button class="btn close" id="bClose" title="Close panel">&times;</button><div id="pbody"></div></aside>
+<button class="btn" id="mobileExitPresent">Exit present</button>
+<button class="btn" id="legendToggle" aria-expanded="false" aria-controls="legend">Legend</button>
 <div id="legend"><div id="legendBody"></div><div id="legendGrip" title="Drag to resize the legend"></div></div>
 <div id="hint">Click a sphere to explode it &middot; drag to orbit &middot; scroll to zoom &middot; Esc to go back &middot; / to search &middot; P to present (P or Esc to leave)</div>
 <div id="phint">Present mode &middot; &larr; &rarr; move between nodes &middot; &darr; go into a node &middot; &uarr; back to its parent &middot; F full screen &middot; P or Esc to leave</div>

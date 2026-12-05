@@ -40,9 +40,11 @@ three.js r147 is MIT-licensed and vendored inline. The whole npm package is not 
 
 ![Agent governance area](img/screenshot-5-agent-governance.png)
 
+![Mobile layout at 390px](img/screenshot-mobile-390.png)
+
 ## Visual checks
 
-Local Playwright checks (not run in CI) live in `test_visual.py`. From this directory, with Playwright and its Chromium build installed:
+Local Playwright checks (not run in CI) live in `test_visual.py` and `test_mobile.py` (320, 360, 390 and 1280 widths). From this directory, with Playwright and its Chromium build installed:
 
 ```sh
 python3 test_visual.py
