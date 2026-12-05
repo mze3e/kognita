@@ -561,7 +561,7 @@ def spec_md(d, refs):
            f"| Namespace | `pwm:` {m['namespace']} |",
            f"| Shapes | {m['shapesIri']} (`pwm-shapes.ttl`), latest pointer |",
            f"| Shapes version IRI | {SITE}/{VERSION}/pwm-shapes.ttl |",
-           f"| License | [CC BY-SA 4.0]({m['license']}) |",
+           f"| License | [MIT]({m['license']}). Versions published before 6 Dec 2026 were released under CC BY-SA 4.0. |",
            f"| Author | {m['creator']} |",
            f"| Web page | {m['ontologyIri']} |", "",
            "## Abstract", "", m["description"], "",

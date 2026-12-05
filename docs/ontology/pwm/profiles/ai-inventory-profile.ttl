@@ -23,7 +23,7 @@
 <https://ahmedmuzammil.com/ontology/pwm/profiles/inventory> a owl:Ontology ;
     dcterms:title "PWM profile: AI inventory"@en ;
     dcterms:requires <https://ahmedmuzammil.com/ontology/pwm/0.10> ;
-    dcterms:license <https://creativecommons.org/licenses/by-sa/4.0/> .
+    dcterms:license <https://opensource.org/licenses/MIT> .
 
 pwmprof:UseCaseInventoryShape a sh:NodeShape ; rdfs:label "AI use case inventory entry"@en ; sh:targetClass pwm:AIUseCase ;
     dcterms:source pwmref:MAS-AIRG ;
