@@ -33,13 +33,14 @@ header{position:fixed;top:18px;left:24px;right:24px;display:flex;align-items:fle
 #crumbs button:hover{background:rgba(45,212,191,.18)}
 #crumbs button.cur{color:#fff;background:rgba(45,212,191,.22);border-color:rgba(45,212,191,.55)}
 #crumbs .sep{color:#4b6386}
-.tools{margin-left:auto;display:flex;gap:8px;align-items:flex-start;pointer-events:auto}
+.tools{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;pointer-events:auto;max-width:100%;justify-content:flex-end}
 .btn{all:unset;cursor:pointer;font-size:13.5px;color:#dff7ff;padding:8px 13px;border-radius:10px;background:rgba(12,28,56,.85);border:1px solid rgba(94,234,212,.25);transition:.2s}
 .btn:hover{border-color:rgba(94,234,212,.7);background:rgba(20,48,84,.95)}
+.btn:focus-visible,#crumbs button:focus-visible,#legend .seg button:focus-visible,#legend .it:focus-visible,.rels a:focus-visible,#modal .lst a:focus-visible,#modal .more:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 .btn.on{border-color:var(--teal);color:#fff;box-shadow:0 0 0 1px rgba(45,212,191,.35) inset}
 .btn kbd{font-family:inherit;font-size:11px;color:#89a;margin-left:6px;border:1px solid #345;border-radius:4px;padding:0 4px}
-#searchWrap{position:relative}
-#search{width:270px;font:inherit;font-size:14px;color:#fff;padding:8px 12px 8px 34px;border-radius:10px;background:rgba(12,28,56,.9);border:1px solid rgba(94,234,212,.3);outline:none}
+#searchWrap{position:relative;min-width:0}
+#search{width:270px;max-width:100%;box-sizing:border-box;font:inherit;font-size:14px;color:#fff;padding:8px 12px 8px 34px;border-radius:10px;background:rgba(12,28,56,.9);border:1px solid rgba(94,234,212,.3);outline:none}
 #search:focus{border-color:var(--teal);box-shadow:0 0 0 3px rgba(45,212,191,.15)}
 #searchWrap svg{position:absolute;left:11px;top:10px;opacity:.7}
 #results{position:absolute;top:42px;left:0;right:0;background:rgba(8,18,38,.97);border:1px solid rgba(94,234,212,.25);border-radius:10px;overflow:hidden;display:none;max-height:420px;overflow-y:auto}
@@ -126,6 +127,14 @@ body.present #phint{bottom:auto;top:22px}
 body.present.nocursor,body.present.nocursor *{cursor:none!important}
 body.present.nocursor #tip{display:none!important}
 #legendToggle,#mobileExitPresent{display:none}
+#modal .more{all:unset;cursor:pointer;color:#7dd3fc;text-decoration:underline;font:inherit}
+body.present #crumbs button:focus-visible{outline:2px solid #a9c3e0;outline-offset:2px}
+@media (max-width:1100px) and (min-width:601px){
+ header{flex-wrap:wrap}
+ .tools{margin:8px 0 0;flex-wrap:wrap;width:100%;max-width:100%;justify-content:flex-start}
+ #searchWrap{flex:1 1 240px;min-width:0}
+ #search{width:100%;max-width:100%;box-sizing:border-box}
+}
 @media (max-width:600px){
  header{top:10px;left:10px;right:10px;display:block}
  .brand h1{font-size:18px}.brand .sub{font-size:11px;margin-top:1px}
@@ -181,7 +190,7 @@ body.present.nocursor #tip{display:none!important}
 <div id="hint">Click a sphere to explode it &middot; drag to orbit &middot; scroll to zoom &middot; Esc to go back &middot; / to search &middot; P to present (P or Esc to leave)</div>
 <div id="phint">Present mode &middot; &larr; &rarr; move between nodes &middot; &darr; go into a node &middot; &uarr; back to its parent &middot; F full screen &middot; P or Esc to leave</div>
 <div id="tip"></div>
-<div id="modal"><div class="box"><button class="btn close" id="mClose">&times; Close</button><div id="mbody"></div></div></div>
+<div id="modal" role="dialog" aria-modal="true" aria-labelledby="sourcesTitle" aria-hidden="true"><div class="box"><button class="btn close" id="mClose">&times; Close</button><div id="mbody"></div></div></div>
 <div id="fallback">This explorer needs WebGL. Please open it in a current version of Chrome, Edge, Safari or Firefox.</div>
 <!--VENDOR-->
 <script>

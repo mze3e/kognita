@@ -61,7 +61,9 @@ function expandOf(key){
   else {var id=cid(key); ch=(subs[id]||[]).map(function(x){return 'k:'+x;});
     var seen={}; ch.forEach(function(x){seen[x]=1;});
     (C[id].parents||[]).forEach(function(p){if(!seen['k:'+p]){seen['k:'+p]=1;ln.push({key:'k:'+p,name:'subclass of',dir:'out'});}});
-    (REL[id]||[]).forEach(function(r){var kk='k:'+r.to; if(kk===key||seen[kk])return; seen[kk]=1; ln.push({key:kk,name:r.name,dir:r.dir});});}
+    (REL[id]||[]).forEach(function(r){var kk='k:'+r.to; if(kk===key)return;
+      if(!seen[kk]){seen[kk]=1;ln.push({key:kk,name:r.name,dir:r.dir});}
+      else ln.push({key:kk,name:r.name,dir:r.dir,extra:true});});}
   return {children:ch,links:ln};
 }
 
@@ -171,15 +173,16 @@ function rebuild(fly){
     var pk=path[i], pw=want[pk];
     if(!pw){ // reached through a relation; should already be placed by previous step
       continue; }
-    pw.role='path'; pw.dim=false;
+    pw.onPath=true; pw.dim=false; if(pw.role!=='link') pw.role='path';
     var ex=expandOf(pk), isLast=i===path.length-1, isPrev=i===path.length-2;
     if(!isLast && !isPrev){ // collapsed ancestor: only keep next path node
       var nk=path[i+1]; if(!want[nk]){var d1=pw.dir.clone();want[nk]={parent:pk,role:'path',pos:pw.pos.clone().add(d1.clone().multiplyScalar(radiusFor(pk,1))),dir:d1,dim:false};}
       if(placed[nk]&&want[nk].parent===pk){want[nk].pos=placed[nk].pos.clone();want[nk].dir=placed[nk].dir.clone();}
       continue; }
     var list=ex.children.map(function(k){return {key:k,role:'child',name:null};});
-    if(isLast) list=list.concat(ex.links.map(function(l){return {key:l.key,role:'link',name:l.name,dir:l.dir};}));
-    else list=list.concat(ex.links.filter(function(l){return l.key===path[i+1];}).map(function(l){return {key:l.key,role:'link',name:l.name,dir:l.dir};}));
+    var placeLinks=ex.links.filter(function(l){return !l.extra;});
+    if(isLast) list=list.concat(placeLinks.map(function(l){return {key:l.key,role:'link',name:l.name,dir:l.dir};}));
+    else list=list.concat(placeLinks.filter(function(l){return l.key===path[i+1];}).map(function(l){return {key:l.key,role:'link',name:l.name,dir:l.dir};}));
     list=list.filter(function(it){return !want[it.key] || it.key===path[i+1];});
     var n=list.length; if(!n) continue;
     var r=radiusFor(pk,n), half=Math.min(Math.PI*0.62,0.8+n*0.06);
@@ -222,7 +225,11 @@ function rebuild(fly){
     var fe=w.parent===last || (k===last);
     addEdge(w.parent,k,w.role==='link'?'rel':'tree',w.role==='link'?w.name:null,fe && w.role==='link' || (fe&&kind(last)!=='hub'));});
   // extra relation edges among visible class nodes involving the focus node
-  if(kind(last)==='class'){var id=cid(last);(REL[id]||[]).forEach(function(r){var k2='k:'+r.to;if(want[k2]&&want[k2].parent!==last&&want[last].parent!==k2)addEdge(last,k2,'rel',r.name,true);});}
+  if(kind(last)==='class'){var id=cid(last);(REL[id]||[]).forEach(function(r){var k2='k:'+r.to;if(!want[k2])return;
+    var a=want[k2],b=want[last];
+    if(a.parent===last&&a.role==='link'&&a.name===r.name)return;
+    if(b.parent===k2&&b.role==='link'&&b.name===r.name)return;
+    addEdge(last,k2,'rel',r.name,true);});}
   renderCrumbs(); showPanel(selected); updateHint();
   if(fly!==false) flyToFocus();
 }
@@ -268,7 +275,8 @@ function ease(t){return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;}
 /* ---------- panel ---------- */
 var panel=$('panel'), pbody=$('pbody');
 function narrow(){return innerWidth<=600;}
-function setPanelOpen(open){panel.classList.toggle('open',open);panelW=open&&!narrow()?Math.min(440,W*0.4):0;applyViewOffset();}
+function desktopPanelWidth(){return (!narrow()&&panel.classList.contains('open'))?(panel.getBoundingClientRect().width||Math.min(440,W*0.4)):0;}
+function setPanelOpen(open){panel.classList.toggle('open',open);panelW=desktopPanelWidth();applyViewOffset();}
 function applyViewOffset(){if(panelW>0)camera.setViewOffset(W+panelW,H,panelW,0,W,H);else camera.clearViewOffset();camera.aspect=W/H;camera.updateProjectionMatrix();}
 function srcBadges(cites){return (cites||[]).map(function(c){var loc=c.ref==='PWM-PRACTICE';return '<span class="sbadge'+(loc?' loc':'')+'" title="'+esc(c.title+(c.loc?': '+c.loc:''))+'">'+esc(refShort(c.ref))+'</span>';}).join('');}
 var REFSHORT={'KOG-ROADMAP':'Kognita roadmap','KOG-CONTROLS':'Kognita regulations library','KOG-VOCAB':'Kognita vocabularies','KOG-PB-PACK':'Kognita private-banking pack','PWM-PRACTICE':'Defined locally','W3C-PROV-O':'W3C PROV-O','OMG-COMMONS':'OMG Commons','DCMI-TERMS':'Dublin Core','AM-FILING-CABINET':'Filing Cabinet talk','AM-GOVERNING-AGENTIC-AI':'Governing agentic AI (article)',
@@ -277,7 +285,8 @@ var REFSHORT={'KOG-ROADMAP':'Kognita roadmap','KOG-CONTROLS':'Kognita regulation
  'US-REG-BI':'SEC Reg BI','US-REG-D':'SEC Reg D','HK-SFC-COC':'SFC Code of Conduct','HK-PI-RULES':'HK PI Rules','CH-FINSA':'Swiss FinSA','SG-SFA':'SG SFA','SG-BANKING-ACT':'SG Banking Act','EVOLVE':'EVOLVE',
  'ISO-4217':'ISO 4217','ISO-3166':'ISO 3166','ISO-6166':'ISO 6166 (ISIN)','ISO-10962':'ISO 10962 (CFI)','ISO-17442':'ISO 17442 (LEI)','ISO-22222':'ISO 22222','ISO-IEC-42001':'ISO/IEC 42001','ISO-IEC-22989':'ISO/IEC 22989','ISO-15489':'ISO 15489','FIBO':'FIBO'};
 function refShort(r){return REFSHORT[r]||r;}
-function nodeLink(id,extra){var c=C[id];if(!c)return esc(id);return '<a data-go="k:'+id+'"><span class="dot" style="color:'+MODCOL[c.module]+';background:'+MODCOL[c.module]+'"></span>'+esc(cap(c.label))+(extra||'')+'</a>';}
+function goHref(key,inner){return '<a href="#'+esc(key)+'" data-go="'+esc(key)+'">'+inner+'</a>';}
+function nodeLink(id,extra){var c=C[id];if(!c)return esc(id);return goHref('k:'+id,'<span class="dot" style="color:'+MODCOL[c.module]+';background:'+MODCOL[c.module]+'"></span>'+esc(cap(c.label))+(extra||''));}
 function sourceMix(ids){var cnt={};ids.forEach(function(i){cnt[C[i].source]=(cnt[C[i].source]||0)+1;});
   return '<div class="bar">'+SRC.map(function(s){return cnt[s]?'<span title="'+s+': '+cnt[s]+'" style="flex:'+cnt[s]+';background:'+SRCCOL[s]+'"></span>':'';}).join('')+'</div><div class="muted">'+
   SRC.filter(function(s){return cnt[s];}).map(function(s){return '<span style="color:'+SRCCOL[s]+'">&#9679;</span> '+s+' '+cnt[s];}).join(' &nbsp; ')+'</div>';}
@@ -292,7 +301,7 @@ function showPanel(key){
     h+='<h3>What it is built on</h3>'+sourceMix(ids);
     h+='<p class="muted" style="margin-top:10px">Every class is aligned to an established ontology where one exists (FIBO, OMG Commons, W3C PROV-O, DPV) and grounded in cited regulation, standards or practice. Codes use ISO 4217, ISO 3166, ISO 6166, ISO 10962 and ISO 17442.</p>';
     h+='<p><button class="btn" data-modal="1">See every source and the attributes it backs</button></p>';
-    h+='<h3>Areas</h3><div class="rels">'+CLUSTERS.map(function(c){return '<a data-go="c:'+c.id+'"><span class="dot" style="color:'+c.color+';background:'+c.color+'"></span>'+esc(c.label)+(c.proposed?' (proposed)':'')+'<span class="ex">'+clusterCount(c)+' classes</span></a>';}).join('')+'</div>';
+    h+='<h3>Areas</h3><div class="rels">'+CLUSTERS.map(function(c){return goHref('c:'+c.id,'<span class="dot" style="color:'+c.color+';background:'+c.color+'"></span>'+esc(c.label)+(c.proposed?' (proposed)':'')+'<span class="ex">'+clusterCount(c)+' classes</span>');}).join('')+'</div>';
   } else if(k==='cluster'||k==='sub'){
     var c=k==='cluster'?clusterOf(cid(key)):null, mods=c?c.mods:[cid(key)];
     var ids2=Object.keys(C).filter(function(i){return mods.indexOf(C[i].module)>=0;});
@@ -302,7 +311,7 @@ function showPanel(key){
     h+='<div class="alt">Ontology module'+(mods.length>1?'s':'')+': '+mods.map(function(m){return esc(D.modules[m].label);}).join('; ')+'</div>';
     h+='<p class="def">'+esc(c?c.blurb:'Part of the '+(presentation?'proposed ':'')+'agent governance ontology: '+D.modules[cid(key)].label.toLowerCase()+'.')+'</p>';
     h+='<h3>Sources behind these '+ids2.length+' classes</h3>'+sourceMix(ids2);
-    if(c&&c.subs){h+='<h3>Modules</h3><div class="rels">'+c.subs.map(function(s){return '<a data-go="m:'+s.m+'"><span class="dot" style="color:'+MODCOL[s.m]+';background:'+MODCOL[s.m]+'"></span>'+esc(s.label)+'<span class="ex">'+modCount(s.m)+' classes</span></a>';}).join('')+'</div>';}
+    if(c&&c.subs){h+='<h3>Modules</h3><div class="rels">'+c.subs.map(function(s){return goHref('m:'+s.m,'<span class="dot" style="color:'+MODCOL[s.m]+';background:'+MODCOL[s.m]+'"></span>'+esc(s.label)+'<span class="ex">'+modCount(s.m)+' classes</span>');}).join('')+'</div>';}
     h+='<h3>Classes</h3><div class="rels">'+ids2.sort(function(a,b){return C[a].label.localeCompare(C[b].label);}).map(function(i){return nodeLink(i,'<span class="ex">'+esc(C[i].source)+'</span>');}).join('')+'</div>';
   } else {
     var id=cid(key), n=C[id], col2=MODCOL[n.module], cl=modCluster[n.module];
@@ -326,12 +335,12 @@ function showPanel(key){
     var rl=REL[id]||[];
     h+='<h3>Relationships'+(rl.length?' ('+rl.length+')':'')+'</h3>';
     if(rl.length){h+='<div class="rels">'+rl.map(function(r){var t=C[r.to];if(!t)return '';
-      return '<a data-go="k:'+r.to+'"><span class="dot" style="color:'+MODCOL[t.module]+';background:'+MODCOL[t.module]+'"></span>'+(r.dir==='out'?'<span class="verb">'+esc(r.name)+' &rarr;</span> '+esc(cap(t.label)):esc(cap(t.label))+' <span class="verb">'+esc(r.name)+' &rarr; this</span>')+'<span class="ex">'+(r.origin==='ontology'?'':r.origin==='shape'?'validation rule':'worked example')+'</span></a>';}).join('')+'</div>';}
+      return goHref('k:'+r.to,'<span class="dot" style="color:'+MODCOL[t.module]+';background:'+MODCOL[t.module]+'"></span>'+(r.dir==='out'?'<span class="verb">'+esc(r.name)+' &rarr;</span> '+esc(cap(t.label)):esc(cap(t.label))+' <span class="verb">'+esc(r.name)+' &rarr; this</span>')+'<span class="ex">'+(r.origin==='ontology'?'':r.origin==='shape'?'validation rule':'worked example')+'</span>');}).join('')+'</div>';}
     else h+='<div class="muted">No direct relationships to other PWM classes.</div>';
   }
   pbody.innerHTML=h; setPanelOpen(true);
 }
-pbody.addEventListener('click',function(e){var a=e.target.closest('[data-go]');if(a){goTo(a.getAttribute('data-go'));return;}if(e.target.closest('[data-modal]'))openSources();});
+pbody.addEventListener('click',function(e){var a=e.target.closest('[data-go]');if(a){e.preventDefault();goTo(a.getAttribute('data-go'));return;}if(e.target.closest('[data-modal]'))openSources();});
 $('bClose').onclick=function(){setPanelOpen(false);};
 
 /* ---------- navigation ---------- */
@@ -365,25 +374,28 @@ $('subtitle').textContent='Private wealth management ontology \u00b7 Draft '+D.m
 var sIn=$('search'), sRes=$('results'), sAct=0, sList=[];
 var SIDX=Object.keys(C).map(function(id){var c=C[id];return {key:'k:'+id,label:cap(c.label),hay:(c.label+' '+id+' '+(c.alt||[]).join(' ')).toLowerCase(),col:MODCOL[c.module],sub:modCluster[c.module].label};})
   .concat(CLUSTERS.map(function(c){return {key:'c:'+c.id,label:c.label+(c.proposed?' (proposed)':''),hay:(c.label+' '+c.mods.map(function(m){return D.modules[m].label;}).join(' ')).toLowerCase(),col:c.color,sub:'Area'};}));
-function doSearch(){var q=sIn.value.trim().toLowerCase();if(!q){sRes.style.display='none';return;}
+var sHide=null;
+function clearSearch(){sList=[];sAct=0;sRes.style.display='none';}
+function doSearch(){var q=sIn.value.trim().toLowerCase();if(!q){clearSearch();return;}
   sList=SIDX.filter(function(x){return x.hay.indexOf(q)>=0;}).sort(function(a,b){return (a.label.toLowerCase().indexOf(q)===0?0:1)-(b.label.toLowerCase().indexOf(q)===0?0:1)||a.label.length-b.label.length;}).slice(0,14);
   sAct=0;sRes.innerHTML=sList.length?sList.map(function(x,i){return '<div data-k="'+x.key+'" class="'+(i===0?'act':'')+'"><span class="dot" style="color:'+x.col+';background:'+x.col+'"></span>'+esc(x.label)+'<small>'+esc(x.sub)+'</small></div>';}).join(''):'<div class="muted">No match</div>';
   sRes.style.display='block';}
 sIn.addEventListener('input',doSearch);
 sIn.addEventListener('keydown',function(e){if(e.key==='ArrowDown'||e.key==='ArrowUp'){sAct=Math.max(0,Math.min(sList.length-1,sAct+(e.key==='ArrowDown'?1:-1)));[].forEach.call(sRes.children,function(c,i){c.classList.toggle('act',i===sAct);});e.preventDefault();}
-  else if(e.key==='Enter'&&sList[sAct]){pick(sList[sAct].key);} else if(e.key==='Escape'){sIn.value='';sRes.style.display='none';sIn.blur();e.stopPropagation();}});
+  else if(e.key==='Enter'){if(sRes.style.display!=='none'&&sList[sAct]&&sIn.value.trim())pick(sList[sAct].key);} else if(e.key==='Escape'){sIn.value='';clearSearch();sIn.blur();e.stopPropagation();}});
 sRes.addEventListener('mousedown',function(e){var d=e.target.closest('[data-k]');if(d){e.preventDefault();pick(d.getAttribute('data-k'));}});
-function pick(k){sIn.value='';sRes.style.display='none';sIn.blur();path=pathTo(k);selected=k;rebuild();}
-sIn.addEventListener('blur',function(){setTimeout(function(){sRes.style.display='none';},150);});
+function pick(k){sIn.value='';clearSearch();sIn.blur();path=pathTo(k);selected=k;rebuild();}
+sIn.addEventListener('blur',function(){clearTimeout(sHide);sHide=setTimeout(function(){sRes.style.display='none';},150);});
+sIn.addEventListener('focus',function(){clearTimeout(sHide);sHide=null;});
 
 /* ---------- sources overlay ---------- */
-function refGroup(r){if(/^(ISO|W3C|DCMI|FIBO|OMG)/.test(r))return 0;if(/^(PWM|EVOLVE|AM-)/.test(r))return 2;return 1;}
+function refGroup(r){if(/^(ISO|W3C|DCMI|FIBO|OMG)/.test(r))return 0;if(/^(KOG-|PWM|EVOLVE|AM-)/.test(r))return 2;return 1;}
 function openSources(){
-  var idx=D.meta.sourceIndex, refs=D.meta.refs, h='<h2>What the ontology is built on</h2><div class="muted">Each class is aligned to an established ontology where one fits, and each class and attribute cites the regulation, standard or practice it comes from. Click a class to jump to it.</div>';
+  var idx=D.meta.sourceIndex, refs=D.meta.refs, h='<h2 id="sourcesTitle">What the ontology is built on</h2><div class="muted">Each class is aligned to an established ontology where one fits, and each class and attribute cites the regulation, standard or practice it comes from. Click a class to jump to it.</div>';
   h+='<h3>Aligned ontologies (class level)</h3><div class="grid">';
   ['FIBO','OMG Commons','W3C PROV-O','DPV'].forEach(function(f){var ids=Object.keys(C).filter(function(i){return C[i].align.some(function(a){return a.family===f;});});
     h+='<div class="card"><h5><span class="ring" style="display:inline-block;vertical-align:-1px;margin-right:6px;color:'+SRCCOL[f]+'"></span>'+esc(f)+' <span class="muted">('+ids.length+' classes)</span></h5><div class="t">'+esc(SRCNOTE[f])+'</div><div class="lst">'+
-    ids.sort(function(a,b){return C[a].label.localeCompare(C[b].label);}).map(function(i){var a=C[i].align.filter(function(x){return x.family===f;})[0];return '<a data-go="k:'+i+'">'+esc(cap(C[i].label))+'</a>'+(f==='FIBO'||f==='DPV'?' <span class="mono" style="font-size:11px;color:#a8b8cc">'+esc(a.term)+'</span>':'');}).join(f==='FIBO'||f==='DPV'?'<br>':', ')+'</div></div>';});
+    ids.sort(function(a,b){return C[a].label.localeCompare(C[b].label);}).map(function(i){var a=C[i].align.filter(function(x){return x.family===f;})[0];return goHref('k:'+i,esc(cap(C[i].label)))+(f==='FIBO'||f==='DPV'?' <span class="mono" style="font-size:11px;color:#a8b8cc">'+esc(a.term)+'</span>':'');}).join(f==='FIBO'||f==='DPV'?'<br>':', ')+'</div></div>';});
   h+='</div>';
   var groups=['Standards and code lists','Regulation and supervisory guidance','Practice and published work'];
   [0,1,2].forEach(function(gi){
@@ -392,14 +404,39 @@ function openSources(){
     h+='<h3>'+groups[gi]+'</h3><div class="grid">';
     rs.forEach(function(r){var e=idx[r], attrs=Object.keys(e).filter(function(a){return a!=='__class__';}), cls=e['__class__']||[];
       h+='<div class="card"><h5>'+esc(refShort(r))+'</h5><div class="t">'+esc(r==='PWM-PRACTICE'?'Practitioner definition in this ontology (defined locally)':refs[r])+'</div><div class="lst">';
-      if(cls.length)h+='<b>Classes ('+cls.length+'):</b> '+cls.slice(0,40).map(function(i){return '<a data-go="k:'+i+'">'+esc(cap(C[i].label))+'</a>';}).join(', ')+(cls.length>40?' and '+(cls.length-40)+' more':'')+'<br>';
-      if(attrs.length)h+='<b>Attributes ('+attrs.length+'):</b> '+attrs.slice(0,40).map(function(a){return esc(a)+' <span class="muted">on '+e[a].slice(0,3).map(function(i){return '<a data-go="k:'+i+'">'+esc(cap(C[i].label))+'</a>';}).join(', ')+'</span>';}).join('; ')+(attrs.length>40?' and '+(attrs.length-40)+' more':'');
+      if(cls.length)h+='<b>Classes ('+cls.length+'):</b> '+clipList(cls,40,function(i){return goHref('k:'+i,esc(cap(C[i].label)));},', ')+'<br>';
+      if(attrs.length)h+='<b>Attributes ('+attrs.length+'):</b> '+clipList(attrs,40,function(a){return esc(a)+' <span class="muted">on '+clipList(e[a],3,function(i){return goHref('k:'+i,esc(cap(C[i].label)));},', ')+'</span>';},'; ');
       h+='</div></div>';});
     h+='</div>';});
-  $('mbody').innerHTML=h;$('modal').classList.add('open');
+  $('mbody').innerHTML=h; setModalOpen(true); $('mClose').focus();
 }
-$('bSources').onclick=openSources;$('mClose').onclick=function(){$('modal').classList.remove('open');};
-$('modal').addEventListener('click',function(e){var a=e.target.closest('[data-go]');if(a){$('modal').classList.remove('open');pick(a.getAttribute('data-go'));}else if(e.target===this)this.classList.remove('open');});
+function clipList(items,limit,render,sep){
+  if(!items.length)return '';
+  if(items.length<=limit) return items.map(render).join(sep);
+  return items.slice(0,limit).map(render).join(sep)+' <button type="button" class="more" data-expand="1">and '+(items.length-limit)+' more</button><span class="rest" hidden>'+sep+items.slice(limit).map(render).join(sep)+'</span>';
+}
+var modalOpener=null;
+function setModalOpen(open){
+  var m=$('modal');
+  if(open){if(!m.classList.contains('open')) modalOpener=document.activeElement; m.classList.add('open'); m.setAttribute('aria-hidden','false');}
+  else {m.classList.remove('open'); m.setAttribute('aria-hidden','true'); if(modalOpener&&modalOpener.focus){try{modalOpener.focus();}catch(err){}} modalOpener=null;}
+}
+function closeSources(){setModalOpen(false);}
+$('bSources').onclick=openSources;$('mClose').onclick=function(){closeSources();};
+$('modal').addEventListener('click',function(e){
+  if(e.target.closest('[data-expand]')){var btn=e.target.closest('[data-expand]'),rest=btn.nextElementSibling;if(rest)rest.hidden=false;btn.remove();e.preventDefault();return;}
+  var a=e.target.closest('[data-go]');if(a){e.preventDefault();setModalOpen(false);pick(a.getAttribute('data-go'));}else if(e.target===this)closeSources();
+});
+$('modal').addEventListener('keydown',function(e){
+  if(!this.classList.contains('open'))return;
+  if(e.key==='Escape'){closeSources();e.preventDefault();return;}
+  if(e.key!=='Tab')return;
+  var nodes=[].slice.call(this.querySelectorAll('a[href],button:not([disabled]),input,select,textarea,[tabindex]:not([tabindex="-1"])')).filter(function(el){return el.offsetParent!==null||el===document.activeElement;});
+  if(!nodes.length)return;
+  var first=nodes[0],last=nodes[nodes.length-1];
+  if(e.shiftKey&&document.activeElement===first){last.focus();e.preventDefault();}
+  else if(!e.shiftKey&&document.activeElement===last){first.focus();e.preventDefault();}
+});
 
 /* ---------- legend ---------- */
 function renderLegend(){
@@ -423,7 +460,7 @@ function placeHint(){var l=$('legend'),h=$('hint');if(!l||!h)return;var r=l.getB
   grip.addEventListener('pointerup',end);grip.addEventListener('pointercancel',end);
   grip.addEventListener('dblclick',function(){legW=null;try{localStorage.removeItem(LEG_KEY);}catch(err){}applyLegW();});
 })();
-$('legend').addEventListener('click',function(e){var b=e.target.closest('[data-cm]');if(b){colourMode=b.getAttribute('data-cm');renderLegend();recolour();return;}var g=e.target.closest('[data-go]');if(g)pick(g.getAttribute('data-go'));});
+$('legend').addEventListener('click',function(e){var b=e.target.closest('[data-cm]');if(b){colourMode=b.getAttribute('data-cm');renderLegend();recolour();return;}var g=e.target.closest('[data-go]');if(g){e.preventDefault();pick(g.getAttribute('data-go'));}});
 function recolour(){Object.keys(inst).forEach(function(k){var c=new THREE.Color(colourOf(k));inst[k].mesh.material.color=c;inst[k].mesh.material.emissive=c.clone();inst[k].halo.material.color=c.clone();});}
 $('legendToggle').onclick=function(){var open=$('legend').classList.toggle('mobile-open');this.setAttribute('aria-expanded',String(open));};
 renderLegend();applyLegW();
@@ -441,14 +478,15 @@ renderer.domElement.addEventListener('pointermove',function(e){var k=pickAt(e.cl
 renderer.domElement.addEventListener('pointerdown',function(e){hintDismissed=true;updateHint();downAt=[e.clientX,e.clientY];});
 renderer.domElement.addEventListener('pointerup',function(e){if(!downAt)return;var d=Math.hypot(e.clientX-downAt[0],e.clientY-downAt[1]);downAt=null;if(d>5)return;
   var k=pickAt(e.clientX,e.clientY);if(k){if(k==='hub'){reset();return;}goTo(k);}});
+renderer.domElement.addEventListener('pointercancel',function(){downAt=null;});
 window.addEventListener('keydown',function(e){if(e.target===sIn)return;
   if(presenting){presentKey(e);return;}
   if(e.key==='p'||e.key==='P'){enterPresent();return;}
-  if(e.key==='Escape'){if($('modal').classList.contains('open')){$('modal').classList.remove('open');return;}back();}
+  if(e.key==='Escape'){if($('modal').classList.contains('open')){closeSources();return;}back();}
   else if(e.key==='r'||e.key==='R')reset(); else if(e.key==='/'){e.preventDefault();sIn.focus();}
-  else if(e.key==='s'||e.key==='S'){if($('modal').classList.contains('open'))$('modal').classList.remove('open');else openSources();}
+  else if(e.key==='s'||e.key==='S'){if($('modal').classList.contains('open'))closeSources();else openSources();}
   else if(e.key==='a'||e.key==='A')$('bSpin').click(); else if(e.key==='Backspace')back();});
-window.addEventListener('resize',function(){applyLegW();W=innerWidth;H=innerHeight;renderer.setSize(W,H);if(composer)composer.setSize(W,H);panelW=panel.classList.contains('open')&&!narrow()?Math.min(440,W*0.4):0;applyViewOffset();if(path.length===1)flyToFocus();});
+window.addEventListener('resize',function(){applyLegW();W=innerWidth;H=innerHeight;renderer.setSize(W,H);if(composer)composer.setSize(W,H);panelW=desktopPanelWidth();applyViewOffset();if(path.length===1)flyToFocus();});
 
 
 /* ---------- present mode ---------- */
@@ -478,20 +516,33 @@ function nudge(){var o=inst[lastKey()];if(o)o.nudge=1;}
 function showPHint(){var h=$('phint');h.classList.add('show');clearTimeout(phintTimer);phintTimer=setTimeout(function(){h.classList.remove('show');},5000);}
 function wakeCursor(){document.body.classList.remove('nocursor');clearTimeout(cursorTimer);if(presenting)cursorTimer=setTimeout(function(){document.body.classList.add('nocursor');},2500);}
 window.addEventListener('mousemove',wakeCursor);
-function toggleFS(){try{if(!document.fullscreenElement){var r=document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();if(r&&r.catch)r.catch(function(){});return !!r;}else{var x=document.exitFullscreen&&document.exitFullscreen();if(x&&x.catch)x.catch(function(){});}}catch(err){}return false;}
+var autoFSPending=false;
+function exitFS(){try{var x=document.exitFullscreen&&document.exitFullscreen();if(x&&x.catch)x.catch(function(){});}catch(err){}}
+function toggleFS(){try{if(!document.fullscreenElement){var r=document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();if(r&&r.catch)r.catch(function(){});return !!r;}else exitFS();}catch(err){}return false;}
+function requestAutoFS(){
+  autoFSPending=true;
+  try{
+    var r=document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();
+    if(r&&r.then){r.then(function(){autoFSPending=false; if(document.fullscreenElement){if(presenting)autoFS=true;else{exitFS();autoFS=false;}}}).catch(function(){autoFSPending=false;autoFS=false;});}
+    else if(!r) autoFSPending=false;
+  }catch(err){autoFSPending=false;}
+}
 function enterPresent(){
   if(presenting)return; presenting=true; document.body.classList.add('present');
   if(spin)$('bSpin').click();
-  $('modal').classList.remove('open'); sIn.blur(); $('results').style.display='none'; $('tip').style.display='none';
-  autoFS=false; if(!document.fullscreenElement){autoFS=toggleFS();}
+  if($('modal').classList.contains('open'))closeSources(); sIn.blur(); $('results').style.display='none'; $('tip').style.display='none';
+  autoFS=false; if(!document.fullscreenElement) requestAutoFS();
   showPanel(selected||lastKey()); flyToFocus(); showPHint(); wakeCursor(); driftW=0; driftHoldUntil=clock.elapsedTime+1.6;
 }
 function exitPresent(){
   if(!presenting)return; presenting=false; document.body.classList.remove('present','nocursor'); clearTimeout(cursorTimer);
   $('phint').classList.remove('show');
-  if(autoFS&&document.fullscreenElement)toggleFS(); autoFS=false;
+  if((autoFS||autoFSPending)&&document.fullscreenElement)exitFS(); autoFS=false;
 }
-document.addEventListener('fullscreenchange',function(){if(!document.fullscreenElement&&presenting&&autoFS){autoFS=false;exitPresent();}});
+document.addEventListener('fullscreenchange',function(){
+  if(document.fullscreenElement){if(!presenting&&autoFSPending){exitFS();autoFSPending=false;autoFS=false;} else if(presenting&&autoFSPending){autoFSPending=false;autoFS=true;}}
+  else if(presenting&&autoFS){autoFS=false;exitPresent();}
+});
 $('bPresent').onclick=function(){enterPresent();};
 $('mobileExitPresent').onclick=exitPresent;
 function presentKey(e){
@@ -523,6 +574,7 @@ function drift(dt,now){
 var dragging=false;
 renderer.domElement.addEventListener('pointerdown',function(){dragging=true;});
 window.addEventListener('pointerup',function(){dragging=false;});
+window.addEventListener('pointercancel',function(){dragging=false;downAt=null;});
 /* ---------- animation loop ---------- */
 var clock=new THREE.Clock(), tmp=new THREE.Vector3();
 function lerp(a,b,t){return a+(b-a)*t;}
@@ -598,8 +650,9 @@ function frame(){
 }
 /* start */
 setPanelOpen(false);
-rebuild(true);
+rebuild(false);
 showPanel('hub'); setPanelOpen(false);
+flyToFocus();
 frame();
 window.PWM_EXPLORER={presenting:function(){return presenting;},goTo:goTo,pick:pick,back:back,reset:reset,path:function(){return path.slice();},inst:inst,camera:camera,
   sphereScreen:function(key){var o=inst[key];if(!o||o.dying||o.opacity<=0.05)return null;camera.updateMatrixWorld();var v=o.group.getWorldPosition(new THREE.Vector3()).applyMatrix4(camera.matrixWorldInverse),r=o.group.getWorldScale(new THREE.Vector3()).x,m=camera.projectionMatrix.elements,depth=-v.z;var x=(m[0]*v.x/depth-m[8]+1)*W/2,y=(1-(m[5]*v.y/depth-m[9]))*H/2;var rx=m[0]*r/(depth-r)*W/2,ry=m[5]*r/(depth-r)*H/2;return {left:x-rx,right:x+rx,top:y-ry,bottom:y+ry,x:x,y:y,r:Math.max(rx,ry)};},

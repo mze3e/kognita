@@ -32,7 +32,7 @@ Presentation mode strips the words Kognita and roadmap from displayed text, drop
 - `pwm-ontology-explorer.html`: public standalone explorer.
 - `README.md`: this guide.
 - `img/`: screenshots.
-- `vendor/three-r147/`: the ten JavaScript files `three.min.js`, `OrbitControls.js`, `CopyShader.js`, `LuminosityHighPassShader.js`, `Pass.js`, `EffectComposer.js`, `RenderPass.js`, `ShaderPass.js`, `MaskPass.js`, and `UnrealBloomPass.js`, plus `LICENSE`.
+- `vendor/three-r147/`: vendored three.js r147 scripts plus `LICENSE`. `build.py` inlines nine of the scripts (`three.min.js`, `OrbitControls.js`, `CopyShader.js`, `LuminosityHighPassShader.js`, `EffectComposer.js`, `RenderPass.js`, `ShaderPass.js`, `MaskPass.js`, and `UnrealBloomPass.js`) and embeds the MIT license text in the standalone HTML. `Pass.js` stays in the vendor folder but is not inlined, because `EffectComposer.js` already defines `Pass` and `FullScreenQuad`.
 
 three.js r147 is MIT-licensed and vendored inline. The whole npm package is not vendored.
 

@@ -63,8 +63,12 @@ cset=set(classes)
 nodes={}
 for c in classes:
   sup=[s for s in g.objects(c,RDFS.subClassOf) if isinstance(s,URIRef)]
-  ext=[s for s in sup if fam(s)]+[s for p in (SKOS.exactMatch,SKOS.closeMatch) for s in g.objects(c,p) if fam(s)]
-  align=[{'family':fam(s),'term':curie(s),'how':'subclass of' if s in sup else ('exact match' if (c,SKOS.exactMatch,s) in g else 'close match')} for s in ext]
+  align=[]
+  for s in sup:
+    if fam(s): align.append({'family':fam(s),'term':curie(s),'how':'subclass of'})
+  for pred,how in ((SKOS.exactMatch,'exact match'),(SKOS.closeMatch,'close match')):
+    for s in g.objects(c,pred):
+      if fam(s): align.append({'family':fam(s),'term':curie(s),'how':how})
   fams=[a['family'] for a in align]
   primary=next((f for f in ['FIBO','OMG Commons','DPV','W3C PROV-O'] if f in fams),'Defined locally')
   notes=[clean(x) for x in g.objects(c,SKOS.scopeNote)]
