@@ -20,6 +20,7 @@ It is the data model that Kognita's controls map to. Each Kognita concept it car
 | Path | What it is |
 |---|---|
 | `pwm.ttl` | The ontology, built from `src/`. Do not edit; edit `src/` and rebuild |
+| `pwm.owl` | RDF/XML serialization of the same graph as `pwm.ttl`, written by the build. Do not edit; rebuild |
 | `pwm-shapes.ttl` | Built SHACL rules and generated code-list rules. Edit `src/shapes/pwm-shapes.ttl` and rebuild |
 | `SPEC.md`, `CHANGELOG.md` | Generated from the Turtle and `tools/build.py` |
 | `ROADMAP.md`, `GAP_ANALYSIS.md`, `REVIEW_0.5.md`, `AIRG_MAP.md` | The plan to 1.0, the per-release gap analyses, the review that led to 0.8, and the MAS AIRG paragraph map (generated) |
@@ -34,7 +35,7 @@ It is the data model that Kognita's controls map to. Each Kognita concept it car
 | `tools/`, `tests/` | Build, integrity checks, validation and tests |
 | `explorer/` | Self-contained [3D explorer](explorer/pwm-ontology-explorer.html), with [README](explorer/README.md) |
 
-IRIs: ontology `https://ahmedmuzammil.com/ontology/pwm`, version `https://ahmedmuzammil.com/ontology/pwm/0.10` (resolves to the Turtle file), namespace `https://ahmedmuzammil.com/ontology/pwm#` (each term resolves to its entry on the web page). Shapes use `https://ahmedmuzammil.com/ontology/pwm/0.10/pwm-shapes.ttl` as their version IRI; the unversioned `https://ahmedmuzammil.com/ontology/pwm/shapes` is the latest pointer.
+IRIs: ontology `https://ahmedmuzammil.com/ontology/pwm`, version `https://ahmedmuzammil.com/ontology/pwm/0.10` (the documentation page; an explicit `Accept: text/turtle` request redirects to `pwm.ttl`, and `Accept: application/rdf+xml` to `pwm.owl`), namespace `https://ahmedmuzammil.com/ontology/pwm#` (each term resolves to its entry on the web page). Shapes use `https://ahmedmuzammil.com/ontology/pwm/0.10/pwm-shapes.ttl` as their version IRI; the unversioned `https://ahmedmuzammil.com/ontology/pwm/shapes` is the latest pointer.
 
 The roadmap source is pinned to software release **0.9.0**. PWM version N follows Kognita roadmap milestone N up to 0.8: PWM 0.8 covers milestones 0.6 to 0.8 in one release, and PWM 0.10 covers the roadmap's own 0.9 and 0.10 scope (see [ROADMAP.md](ROADMAP.md)). See the source verification table in SPEC for every FIBO IRI and its maturity.
 
@@ -47,15 +48,15 @@ Import the version IRI:
     owl:imports <https://ahmedmuzammil.com/ontology/pwm/0.10> .
 ```
 
-The version IRI resolves to `pwm.ttl` once the web page is published. Until then, or to work offline, map it to a local copy. In Protégé, put a `catalog-v001.xml` next to your ontology:
+The version IRI is the documentation page. Clients that ask for `text/turtle` are redirected to `pwm.ttl`; clients that ask for `application/rdf+xml` are redirected to `pwm.owl`, which is the same graph in RDF/XML and is what Protégé and many OWL tools open. Offline, map the version IRI to a local copy. In Protégé, put a `catalog-v001.xml` next to your ontology:
 
 ```xml
 <catalog prefer="public" xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
-  <uri name="https://ahmedmuzammil.com/ontology/pwm/0.10" uri="pwm.ttl"/>
+  <uri name="https://ahmedmuzammil.com/ontology/pwm/0.10" uri="pwm.owl"/>
 </catalog>
 ```
 
-ROBOT reads the same catalog with `--catalog catalog-v001.xml`. With rdflib or pyshacl, load `pwm.ttl` directly.
+ROBOT reads the same catalog with `--catalog catalog-v001.xml`. With rdflib or pyshacl, load `pwm.ttl` or `pwm.owl`.
 
 Keep an institution's detail in its own extension: specialize PWM classes, add the firm's code lists (risk scale, booking centers, product types), and add firm thresholds in a separate shapes graph. Keep confidential content out of public repositories.
 

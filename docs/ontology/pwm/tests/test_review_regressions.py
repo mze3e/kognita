@@ -525,7 +525,7 @@ def test_05_no_term_redefinition_or_em_dash():
     pattern = r'^pwm:(\w+) a (?:owl:Class|owl:ObjectProperty|owl:DatatypeProperty|skos:ConceptScheme)'
     assert not set(re.findall(pattern, existing, re.M)) & set(re.findall(pattern, new, re.M))
     for path in BASE.rglob('*'):
-        if path.suffix in ('.ttl', '.md', '.py'):
+        if path.suffix in ('.ttl', '.md', '.py', '.owl'):
             assert chr(0x2014) not in path.read_text(), path
 
 
