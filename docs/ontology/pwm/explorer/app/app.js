@@ -294,7 +294,7 @@ function showPanel(key){
   selected=key; var k=kind(key), h='';
   if(k==='hub'){
     var ids=Object.keys(C);
-    h+='<div class="chips"><span class="chip">Draft '+esc(D.meta.version.replace(' (draft)',''))+'</span><span class="chip">Open ontology, CC BY-SA 4.0</span></div>';
+    h+='<div class="chips"><span class="chip">Draft '+esc(D.meta.version.replace(' (draft)',''))+'</span><span class="chip">Open ontology, MIT</span></div>';
     h+='<h2>Private Wealth Management Ontology</h2>';
     h+='<p class="def">A shared vocabulary for private banking and wealth management: clients and the parties around them, due diligence, suitability, mandates, accounts and holdings, products and research, client interactions and operations, '+(presentation?'with a proposed agent governance extension for AI.':'and the governance of AI (use cases, agents, delegated authority, evidence and assurance).')+'</p>';
     h+='<div class="statgrid"><div class="stat"><b>'+ids.length+'</b><span>classes</span></div><div class="stat"><b>'+D.meta.objprops+'</b><span>relationships defined</span></div><div class="stat"><b>'+CLUSTERS.length+'</b><span>areas</span></div></div>';

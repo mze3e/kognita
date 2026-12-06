@@ -149,4 +149,4 @@ Each class states how fast its facts change. SlowContext holds cached policy and
 
 Draft. Terms may change before 1.0; changes are recorded in [CHANGELOG.md](CHANGELOG.md) and in the change log in SPEC.md. Regulatory citations show where a term comes from, not how a rule applies to a firm; they are not legal advice.
 
-The ontology, shapes, examples and specification in this folder are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The scripts in `tools/` are MIT, like the rest of Kognita. FIBO is MIT-licensed by the EDM Council.
+The ontology, shapes, examples, specification and scripts in this folder are licensed under the [MIT License](https://opensource.org/licenses/MIT), like the rest of Kognita. FIBO is MIT-licensed by the EDM Council. Versions published before 6 Dec 2026 were released under CC BY-SA 4.0.

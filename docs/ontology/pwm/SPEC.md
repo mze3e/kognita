@@ -10,7 +10,7 @@
 | Namespace | `pwm:` https://ahmedmuzammil.com/ontology/pwm# |
 | Shapes | https://ahmedmuzammil.com/ontology/pwm/shapes (`pwm-shapes.ttl`), latest pointer |
 | Shapes version IRI | https://ahmedmuzammil.com/ontology/pwm/0.10/pwm-shapes.ttl |
-| License | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| License | [MIT](https://opensource.org/licenses/MIT). Versions published before 6 Dec 2026 were released under CC BY-SA 4.0. |
 | Author | Ahmed Muzammil |
 | Web page | https://ahmedmuzammil.com/ontology/pwm |
 
