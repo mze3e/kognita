@@ -3,9 +3,10 @@
     python3 tools/build.py [--site PATH]
 
 1. Concatenates src/*.ttl into pwm.ttl.
-2. Copies src/shapes/pwm-shapes.ttl and regenerates code-list shapes.
-3. Writes SPEC.md, the human-readable specification.
-4. With --site, writes the TypeScript data module the website page renders.
+2. Writes pwm.owl, a deterministic RDF/XML serialization of pwm.ttl.
+3. Copies src/shapes/pwm-shapes.ttl and regenerates code-list shapes.
+4. Writes SPEC.md, the human-readable specification.
+5. With --site, writes the TypeScript data module the website page renders.
 
 Run from the ontology folder (docs/ontology/pwm).
 """
@@ -82,7 +83,7 @@ PRINCIPLES = [
     ("Generic core, firm extension",
      "No institution's data, thresholds or names appear here. A firm adds them in its own ontology that imports PWM."),
 ]
-CHANGELOG = [('0.10', '2026-11-19', 'Built the roadmap releases 0.9 (business scope) and 0.10 (supervisory readiness and binding to Kognita) as one release. New module 13: costs and charges (CostDisclosure, CostItem, InducementDisclosure), product governance (ProductApproval, TargetMarketReview, negative target market), client circumstances (ComplaintOutcome, SuitabilityReview, structured vulnerability drivers), operations (Order, Execution, Allocation, BestExecutionRecord, CorporateAction, IncomeReceipt, TaxReportingRecord for CRS and FATCA, LendingFacility with LombardFacility as one kind) and PerformanceFigure, which records provenance and never computes. Module 12 additions: EvaluationGate with an activation check, the eight hostile-agent drill scenarios as codes, inventory attributes hasDocumentation and hasComponent. Artifacts: an AI inventory profile (MAS AIRG 4.7 and footnote 25), the ten reconstruction questions as SPARQL queries plus an inventory report and a superseded-source query, a mapping table from all 114 Kognita vocabulary values and 25 policy-pack policies to PWM IRIs, a JSON-LD context and a round trip that reads a signed Kognita evidence export as PWM RDF and checks the chain and the shapes, five jurisdiction profiles (SG, HK, CH, EU, UK) as data, a worked code-list profile, and an AIRG paragraph map that maps every paragraph row in the MAS table of the control frameworks to PWM terms or to boundary. Datatype migration: nextReviewDate and retentionUntil are xsd:dateTime and freshnessThreshold is replaced by freshnessThresholdSeconds, so every datatype is in the OWL 2 datatype map; a review time is now an instant, and a date-only value from earlier versions reads as the end of that day. The 0.8 deprecated aliases are removed. Not done at release: verification of the 24 instrument-level citations (each is marked in SPEC), FIBO alignment for the new operations terms, the OWL DL profile and HermiT runs (need ROBOT), and a JSON-LD context for register exports (evidence exports only). On 22 November 2026, kognita #173 pinned ROBOT 1.9.11 in the PWM CI job and ran the OWL 2 DL profile, HermiT, tools/check.py, a fresh evidence-export check, and a deterministic register-export round trip (use cases, agents and approved sources, with context/pwm-register.jsonld). Still open after that: citation verification, FIBO alignment of the operations terms, and the AI inventory profile for a live Kognita register (Kognita does not yet store documentation and approved components).'), ('0.8', '2026-11-18', 'Brought PWM level with Kognita software 0.8, built as one release that covers milestones 0.6 to 0.8: milestone 0.7 trust and resilience (signing keys, rotation and revocation, anchors, recovery bundles, external reviews, the model-provider register, failover, model-change detection, the dependency map, concentration measures, failure drills, retention by record class, incident reports), milestone 0.8 runtime assurance (assurance policy, agent manifest, external-agent assertions, deployment attestations, update approvals, approved components and advisories, technology transfer classification, production outcomes, supervisory conformance reports) and the milestone 0.6 records the 0.5 review found missing (verifier independence, evaluation evidence, fairness reports, reasoning traces, claim envelope fields, memory governance, learning exports and exclusions, sensitive attribute inferences). New module 12. Every Kognita vocabulary enum now has a PWM code list whose notations equal the enum values, checked by tests/test_kognita_vocabulary.py: 15 missing evidence event types and the ActorType, ApprovalStatus, EgressDecision and CheckResult lists added, and every one of the 320 concepts has a notation. Renamed to US English with deprecated aliases kept for one version: AuthorisedSignatory, BehaviourAnomaly, BehaviourBaseline, BookingCentre, bookingCentreCode, CommContextualisedInsight, InternationalOrganisationPEP, UnusualAgentBehaviour and VerbAnalyse; PossibleProviderCapability renamed PossibleBankCapability to match Kognita. Ranges added to ten properties that had none. Reasoning axioms added: disjoint mandate types and disjoint agent, model, use case, system and provider, AI agent disjoint from person, and 14 functional properties. Every class and property now has example data or a documented exception, enforced by tests/test_example_coverage.py. Kognita itself moved to US spelling for its identifiers, values and modules, so the verb, drill, reason-code and attribute notations changed with it (analyze, license, unauthorized-network, C1-LABELED, booking_center). Source pinned to Kognita 0.9.0.'), ('0.5', '2026-11-04', 'Merged the 0.4 live authority observations and evidence-chain build check. Corrected delegation rank direction, typed review expiry, resolved held approvals before allowed actions, explicit field scope and PROV prefixes; refined constraint messages. Aligned to roadmap milestone 0.5: workload identity, explicit scoped and expiring human authority, autonomy evidence and step-down, blast-radius caps, content trust, instruction assurance, anomaly records, narrowing delegation chains, capability grants, fleets, sandbox output, reversibility, adversarial tests, enforcement attestations and stopping in-flight calls. Existing governance terms are reused. Configuration/grants are SlowContext; execution evidence and sandbox decision output are MediumContext. AuthorityLiveStatus uses FastContext for delegation revocation and kill-switch state; firm limits and promotion gates require dated approval by a risk committee, data governance committee or chief risk officer. Authority checks bind completed approval to the governing policy, use case and run, compare call classification by rank, cover every tool verb and require live entitlement scope coverage. Review fixes reject duplicate credential references on distinct workload identities, apply maximum autonomy as fallback for irreversible approval, and clarify that grant checks apply only when a call relies on a grant. Review of 4 Nov 2026: removed the duplicate liveStatusSubject, liveStatusValue and observedAt fields, keeping the canonical statusOf, revoked or engaged, asOf and observedBy; a delegation\'s permitted data class is now a checked ceiling (DelegationCeilingShape); an agent\'s effective autonomy cannot exceed its maximum (AgentAutonomyShape).'), ('0.4', '2026-11-03', 'Context review: durable execution evidence, snapshots and checkpoints use MediumContext; DelegatedAuthority and KillSwitch use SlowContext; FastContext is reserved for live financial state. Aligned to roadmap milestone 0.4: structured ingestion provenance, versioned declarative policy and scenarios, policy packs, recorder replay, RM edit hashes, review queues and coverage, scoped breaker incidents, affected-client results and outcome classifications. Existing lifecycle and register terms are reused; removed graph item 2 adds nothing.'), ('0.3', '2026-11-03', "Aligned to roadmap milestone 0.3: run budgets, durable approval continuation, gateway model and MCP calls, classifier evidence, pinned checks and retention, reconstruction coverage, failure mode and authenticated client identity bindings. Review fixes: ProxyCall uses the pre-drafting PolicyDecisionModelAllow for its portfolio read, preserving the evidence chain. retentionDuration uses xsd:nonNegativeInteger in whole days; legacy date and duration ranges remain unchanged with an explicit datatype-map limitation and migration open item. RetentionPolicy uses SlowContext/C1; AuthenticatedClientConfiguration and SystemTrigger use SlowContext/C2. Governed calls require a held decision in the same run with an ApprovalRequest at a checkpoint in the call's run resolved as ApprovalApproved; pending, denied, missing-request and cross-run cases, including decisions naming two runs with approval only in the other run, violate GovernedCallShape (KOG roadmap 0.3 item 2; MAS AIRG 5.9)."), ('0.2', '2026-11-03', 'Reverified FIBO grounding and maturity; added EU sustainability preferences, code list, two written rules and fixtures; versioned shapes IRI; clarified software release 0.7.0 provenance and repaired the control framework link.'), ('0.1', '2026-11-02', 'First public draft: 10 modules, reference register, SHACL shapes, example data and negative tests.')]
+CHANGELOG = [('0.10', '2026-11-19', 'Built the roadmap releases 0.9 (business scope) and 0.10 (supervisory readiness and binding to Kognita) as one release. New module 13: costs and charges (CostDisclosure, CostItem, InducementDisclosure), product governance (ProductApproval, TargetMarketReview, negative target market), client circumstances (ComplaintOutcome, SuitabilityReview, structured vulnerability drivers), operations (Order, Execution, Allocation, BestExecutionRecord, CorporateAction, IncomeReceipt, TaxReportingRecord for CRS and FATCA, LendingFacility with LombardFacility as one kind) and PerformanceFigure, which records provenance and never computes. Module 12 additions: EvaluationGate with an activation check, the eight hostile-agent drill scenarios as codes, inventory attributes hasDocumentation and hasComponent. Artifacts: an AI inventory profile (MAS AIRG 4.7 and footnote 25), the ten reconstruction questions as SPARQL queries plus an inventory report and a superseded-source query, a mapping table from all 114 Kognita vocabulary values and 25 policy-pack policies to PWM IRIs, a JSON-LD context and a round trip that reads a signed Kognita evidence export as PWM RDF and checks the chain and the shapes, five jurisdiction profiles (SG, HK, CH, EU, UK) as data, a worked code-list profile, and an AIRG paragraph map that maps every paragraph row in the MAS table of the control frameworks to PWM terms or to boundary. Datatype migration: nextReviewDate and retentionUntil are xsd:dateTime and freshnessThreshold is replaced by freshnessThresholdSeconds, so every datatype is in the OWL 2 datatype map; a review time is now an instant, and a date-only value from earlier versions reads as the end of that day. The 0.8 deprecated aliases are removed. Not done at release: verification of the 24 instrument-level citations (each is marked in SPEC), FIBO alignment for the new operations terms, the OWL DL profile and HermiT runs (need ROBOT), and a JSON-LD context for register exports (evidence exports only). On 22 November 2026, kognita #173 pinned ROBOT 1.9.11 in the PWM CI job and ran the OWL 2 DL profile, HermiT, tools/check.py, a fresh evidence-export check, and a deterministic register-export round trip (use cases, agents and approved sources, with context/pwm-register.jsonld). Still open after that: citation verification, FIBO alignment of the operations terms, and the AI inventory profile for a live Kognita register (Kognita does not yet store documentation and approved components). On 6 December 2026, the PWM build started writing a deterministic RDF/XML serialization (`pwm.owl`) from `pwm.ttl`, checked for graph isomorphism. SHACL shapes stay in Turtle only.'), ('0.8', '2026-11-18', 'Brought PWM level with Kognita software 0.8, built as one release that covers milestones 0.6 to 0.8: milestone 0.7 trust and resilience (signing keys, rotation and revocation, anchors, recovery bundles, external reviews, the model-provider register, failover, model-change detection, the dependency map, concentration measures, failure drills, retention by record class, incident reports), milestone 0.8 runtime assurance (assurance policy, agent manifest, external-agent assertions, deployment attestations, update approvals, approved components and advisories, technology transfer classification, production outcomes, supervisory conformance reports) and the milestone 0.6 records the 0.5 review found missing (verifier independence, evaluation evidence, fairness reports, reasoning traces, claim envelope fields, memory governance, learning exports and exclusions, sensitive attribute inferences). New module 12. Every Kognita vocabulary enum now has a PWM code list whose notations equal the enum values, checked by tests/test_kognita_vocabulary.py: 15 missing evidence event types and the ActorType, ApprovalStatus, EgressDecision and CheckResult lists added, and every one of the 320 concepts has a notation. Renamed to US English with deprecated aliases kept for one version: AuthorisedSignatory, BehaviourAnomaly, BehaviourBaseline, BookingCentre, bookingCentreCode, CommContextualisedInsight, InternationalOrganisationPEP, UnusualAgentBehaviour and VerbAnalyse; PossibleProviderCapability renamed PossibleBankCapability to match Kognita. Ranges added to ten properties that had none. Reasoning axioms added: disjoint mandate types and disjoint agent, model, use case, system and provider, AI agent disjoint from person, and 14 functional properties. Every class and property now has example data or a documented exception, enforced by tests/test_example_coverage.py. Kognita itself moved to US spelling for its identifiers, values and modules, so the verb, drill, reason-code and attribute notations changed with it (analyze, license, unauthorized-network, C1-LABELED, booking_center). Source pinned to Kognita 0.9.0.'), ('0.5', '2026-11-04', 'Merged the 0.4 live authority observations and evidence-chain build check. Corrected delegation rank direction, typed review expiry, resolved held approvals before allowed actions, explicit field scope and PROV prefixes; refined constraint messages. Aligned to roadmap milestone 0.5: workload identity, explicit scoped and expiring human authority, autonomy evidence and step-down, blast-radius caps, content trust, instruction assurance, anomaly records, narrowing delegation chains, capability grants, fleets, sandbox output, reversibility, adversarial tests, enforcement attestations and stopping in-flight calls. Existing governance terms are reused. Configuration/grants are SlowContext; execution evidence and sandbox decision output are MediumContext. AuthorityLiveStatus uses FastContext for delegation revocation and kill-switch state; firm limits and promotion gates require dated approval by a risk committee, data governance committee or chief risk officer. Authority checks bind completed approval to the governing policy, use case and run, compare call classification by rank, cover every tool verb and require live entitlement scope coverage. Review fixes reject duplicate credential references on distinct workload identities, apply maximum autonomy as fallback for irreversible approval, and clarify that grant checks apply only when a call relies on a grant. Review of 4 Nov 2026: removed the duplicate liveStatusSubject, liveStatusValue and observedAt fields, keeping the canonical statusOf, revoked or engaged, asOf and observedBy; a delegation\'s permitted data class is now a checked ceiling (DelegationCeilingShape); an agent\'s effective autonomy cannot exceed its maximum (AgentAutonomyShape).'), ('0.4', '2026-11-03', 'Context review: durable execution evidence, snapshots and checkpoints use MediumContext; DelegatedAuthority and KillSwitch use SlowContext; FastContext is reserved for live financial state. Aligned to roadmap milestone 0.4: structured ingestion provenance, versioned declarative policy and scenarios, policy packs, recorder replay, RM edit hashes, review queues and coverage, scoped breaker incidents, affected-client results and outcome classifications. Existing lifecycle and register terms are reused; removed graph item 2 adds nothing.'), ('0.3', '2026-11-03', "Aligned to roadmap milestone 0.3: run budgets, durable approval continuation, gateway model and MCP calls, classifier evidence, pinned checks and retention, reconstruction coverage, failure mode and authenticated client identity bindings. Review fixes: ProxyCall uses the pre-drafting PolicyDecisionModelAllow for its portfolio read, preserving the evidence chain. retentionDuration uses xsd:nonNegativeInteger in whole days; legacy date and duration ranges remain unchanged with an explicit datatype-map limitation and migration open item. RetentionPolicy uses SlowContext/C1; AuthenticatedClientConfiguration and SystemTrigger use SlowContext/C2. Governed calls require a held decision in the same run with an ApprovalRequest at a checkpoint in the call's run resolved as ApprovalApproved; pending, denied, missing-request and cross-run cases, including decisions naming two runs with approval only in the other run, violate GovernedCallShape (KOG roadmap 0.3 item 2; MAS AIRG 5.9)."), ('0.2', '2026-11-03', 'Reverified FIBO grounding and maturity; added EU sustainability preferences, code list, two written rules and fixtures; versioned shapes IRI; clarified software release 0.7.0 provenance and repaired the control framework link.'), ('0.1', '2026-11-02', 'First public draft: 10 modules, reference register, SHACL shapes, example data and negative tests.')]
 
 EXTENSION_TTL = """@prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -148,6 +149,178 @@ def humanise(name):
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).lower()
 
 
+# Prefixes needed to qname predicates in pwm.owl. Resource IRIs stay absolute.
+OWL_PREFIXES = {
+    "http://www.w3.org/1999/02/22-rdf-syntax-ns#": "rdf",
+    "http://www.w3.org/2000/01/rdf-schema#": "rdfs",
+    "http://www.w3.org/2002/07/owl#": "owl",
+    "http://purl.org/dc/terms/": "dcterms",
+    "http://purl.org/vocab/vann/": "vann",
+    "http://www.w3.org/2004/02/skos/core#": "skos",
+    "https://ahmedmuzammil.com/ontology/pwm#": "pwm",
+}
+
+
+def _owl_term_key(term, mapping=None):
+    if isinstance(term, URIRef):
+        return ("0", str(term))
+    if isinstance(term, BNode):
+        return ("1", (mapping or {}).get(term, str(term)))
+    lang = term.language or ""
+    datatype = str(term.datatype) if term.datatype else ""
+    return ("2", str(term), lang, datatype)
+
+
+def _owl_po_key(po, mapping=None):
+    p, o = po
+    return (str(p), _owl_term_key(o, mapping))
+
+
+def _owl_xml_escape(text):
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _owl_ncname(local):
+    if not local or any(c in local for c in "/#:"):
+        return False
+    if not (local[0].isalpha() or local[0] == "_"):
+        return False
+    return all(c.isalnum() or c in "_.-" for c in local)
+
+
+def _owl_struct_sig(graph, node, memo, visiting):
+    if not isinstance(node, BNode):
+        return ("T", _owl_term_key(node))
+    if node in memo:
+        return memo[node]
+    if node in visiting:
+        return ("C",)
+    visiting.add(node)
+    kids = tuple(sorted(
+        (str(p), _owl_struct_sig(graph, o, memo, visiting))
+        for p, o in graph.predicate_objects(node)
+    ))
+    visiting.remove(node)
+    sig = ("B", kids)
+    memo[node] = sig
+    return sig
+
+
+def _owl_bnode_ids(graph):
+    mapping = {}
+    n = 0
+
+    def visit(node):
+        nonlocal n
+        if not isinstance(node, BNode) or node in mapping:
+            return
+        n += 1
+        mapping[node] = f"b{n}"
+        for _, o in sorted(graph.predicate_objects(node), key=lambda po: _owl_po_key(po, mapping)):
+            visit(o)
+
+    for s in sorted((s for s in set(graph.subjects()) if isinstance(s, URIRef)), key=str):
+        for _, o in sorted(graph.predicate_objects(s), key=lambda po: _owl_po_key(po, mapping)):
+            visit(o)
+
+    all_bnodes = {term for triple in graph for term in triple if isinstance(term, BNode)}
+    leftover = all_bnodes - mapping.keys()
+    memo = {}
+    while leftover:
+        start = min(leftover, key=lambda b: _owl_struct_sig(graph, b, memo, set()))
+        visit(start)
+        leftover = all_bnodes - mapping.keys()
+    return mapping
+
+
+def _owl_split_ns(uri):
+    if "#" in uri:
+        base, local = uri.rsplit("#", 1)
+        return base + "#", local
+    if "/" in uri:
+        base, local = uri.rsplit("/", 1)
+        return base + "/", local
+    return "", uri
+
+
+def _owl_prefixes(graph):
+    bound = {str(ns): prefix for prefix, ns in graph.namespaces() if prefix and prefix not in ("xml", "xmlns")}
+    needed = set()
+    for p in set(graph.predicates()):
+        ns, local = _owl_split_ns(str(p))
+        if ns and _owl_ncname(local):
+            needed.add(ns)
+    prefixes = []
+    used_prefix = set()
+    for ns in sorted(needed):
+        prefix = OWL_PREFIXES.get(ns) or bound.get(ns)
+        if not prefix or prefix in used_prefix:
+            i = 1
+            while f"ns{i}" in used_prefix:
+                i += 1
+            prefix = f"ns{i}"
+        prefixes.append((prefix, ns))
+        used_prefix.add(prefix)
+    prefixes.sort(key=lambda pn: (pn[0], pn[1]))
+    return prefixes
+
+
+def _owl_qname(uri, prefixes):
+    best = None
+    for prefix, ns in prefixes:
+        if uri.startswith(ns):
+            local = uri[len(ns):]
+            if _owl_ncname(local) and (best is None or len(ns) > len(best[0])):
+                best = (ns, f"{prefix}:{local}")
+    if best is None:
+        raise ValueError(f"no prefix for {uri}")
+    return best[1]
+
+
+def write_owl(graph, path):
+    """Write a deterministic RDF/XML serialization of graph to path."""
+    comment = (
+        f"  Private Wealth Management Ontology (PWM), version {VERSION} (draft).\n"
+        "  License: MIT (https://opensource.org/licenses/MIT). Versions published"
+        " before 6 Dec 2026 were released under CC BY-SA 4.0.\n"
+        "  Generated from pwm.ttl by tools/build.py. Do not edit; edit src/ and rebuild."
+    )
+    if "--" in comment:
+        raise ValueError("XML comments cannot contain --")
+    mapping = _owl_bnode_ids(graph)
+    prefixes = _owl_prefixes(graph)
+    for p in set(graph.predicates()):
+        _owl_qname(str(p), prefixes)
+    parts = ['<?xml version="1.0" encoding="utf-8"?>\n', f"<!--\n{comment}\n-->\n", "<rdf:RDF\n"]
+    for prefix, ns in prefixes:
+        parts.append(f'   xmlns:{prefix}="{_owl_xml_escape(ns)}"\n')
+    parts.append(">\n")
+    for s in sorted(set(graph.subjects()), key=lambda term: _owl_term_key(term, mapping)):
+        if isinstance(s, BNode):
+            parts.append(f'  <rdf:Description rdf:nodeID="{mapping[s]}">\n')
+        else:
+            parts.append(f'  <rdf:Description rdf:about="{_owl_xml_escape(str(s))}">\n')
+        for p, o in sorted(graph.predicate_objects(s), key=lambda po: _owl_po_key(po, mapping)):
+            pq = _owl_qname(str(p), prefixes)
+            if isinstance(o, URIRef):
+                parts.append(f'    <{pq} rdf:resource="{_owl_xml_escape(str(o))}"/>\n')
+            elif isinstance(o, BNode):
+                parts.append(f'    <{pq} rdf:nodeID="{mapping[o]}"/>\n')
+            else:
+                if o.language:
+                    attrs = f' xml:lang="{_owl_xml_escape(o.language)}"'
+                elif o.datatype:
+                    attrs = f' rdf:datatype="{_owl_xml_escape(str(o.datatype))}"'
+                else:
+                    attrs = ""
+                parts.append(f"    <{pq}{attrs}>{_owl_xml_escape(str(o))}</{pq}>\n")
+        parts.append("  </rdf:Description>\n")
+    parts.append("</rdf:RDF>\n")
+    path.write_text("".join(parts), encoding="utf-8")
+
+
+
+
 def build(base: Path, site_path):
     src = sorted((base / "src").glob("*.ttl"))
     text = "".join(f.read_text(encoding="utf-8") for f in src)
@@ -157,6 +330,7 @@ def build(base: Path, site_path):
         order.setdefault(m.group(1), m.start())
 
     g = Graph().parse(base / "pwm.ttl")
+    write_owl(g, base / "pwm.owl")
     (base / "pwm-shapes.ttl").write_text((base / "src/shapes/pwm-shapes.ttl").read_text(encoding="utf-8"), encoding="utf-8")
     write_code_list_shapes(g, base / "pwm-shapes.ttl")
     sg = Graph().parse(base / "pwm-shapes.ttl")
@@ -558,6 +732,7 @@ def spec_md(d, refs):
            f"| Version | {m['version']}, {m['modified']} |",
            f"| Ontology IRI | {m['ontologyIri']} |",
            f"| Version IRI | {m['versionIri']} |",
+           f"| Ontology (RDF/XML) | `pwm.owl`, the same graph as `pwm.ttl` |",
            f"| Namespace | `pwm:` {m['namespace']} |",
            f"| Shapes | {m['shapesIri']} (`pwm-shapes.ttl`), latest pointer |",
            f"| Shapes version IRI | {SITE}/{VERSION}/pwm-shapes.ttl |",
@@ -700,4 +875,4 @@ if __name__ == "__main__":
     ap.add_argument("--base", default=".")
     a = ap.parse_args()
     data = build(Path(a.base), a.site)
-    print("built pwm.ttl, SPEC.md" + (f", {a.site}" if a.site else ""), json.dumps(data["counts"]))
+    print("built pwm.ttl, pwm.owl, SPEC.md" + (f", {a.site}" if a.site else ""), json.dumps(data["counts"]))
