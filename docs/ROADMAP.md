@@ -1199,6 +1199,14 @@ Treat these as **test-first verification packages**; only confirmed failures bec
 
 ---
 
+### Regulatory evidence extensions (planned)
+
+- ESMA 2027 CSA profile: map existing use-case approvals, accountable ownership, training, suitability/claims checks, bias evaluation, third-party oversight and human review to point-in-time evidence; distinguish missing, external and not-applicable evidence. Test that no evidence is inferred from profile membership alone.
+- EU Article 50(2): for institution-classified in-scope provider deployments, record external machine-readable marking/detectability test evidence bound to output type and deployment version, documented exceptions, and prohibited-use safety evaluation evidence. Missing or stale required evidence blocks configured approval; do not build a watermarking or content safety engine.
+- Australian APP 1.7–1.9: capture institution-approved applicability, personal-information categories, decision categories, solely automated versus substantial/direct decision support (including refusal or failure), and published privacy-policy version/reference. Report unmapped categories and invalidate disclosure approval on material changes. Legal classification and publication remain external.
+- Acceptance: negative tests for missing/stale evidence, explicit applicability and exceptions, and point-in-time reconstruction. No universal default restrictions or claims of legal compliance. Prioritize applicable deadline-driven deployments independently of the 1.0 release date.
+
+
 ## Evaluated and Rejected
 
 Projects assessed in September 2026 and the reason each was not adopted. "Idea only" means a design was borrowed with no code or dependency taken.
