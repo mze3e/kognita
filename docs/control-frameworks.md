@@ -1,6 +1,6 @@
 # AI Control Frameworks: Wealth Management and Agentic AI Coverage
 
-**Last revised:** 6 November 2026. Companion to [ROADMAP.md](ROADMAP.md).
+**Last revised:** 7 December 2026. Companion to [ROADMAP.md](ROADMAP.md).
 
 **Attribution:** This document maps two control frameworks and one supervisory guideline against Kognita:
 - A **40-domain bank-grade agentic AI control framework** for wealth management and private banking, drawing on supervisory material (MAS, ABS), security references (NIST, OWASP), and production patterns described for large banks.
@@ -410,6 +410,14 @@ Two non-regulatory developments strengthen the case for the controls above:
 - The [METR and Redwood Research red-team write-up](https://metr.org/blog/2026-10-22-red-teaming-openai-agent-monitoring/) found monitoring-coverage gaps and possible bypasses. Kognita therefore treats **monitoring completeness as a control to prove**, not an architectural assumption.
 
 Neither item is a legal requirement. They are engineering evidence supporting the roadmap controls.
+
+---
+
+### December 2026: investment-services supervision and transparency
+
+- **ESMA, 1 December 2026 — supervisory exercise, not new law.** [Common Supervisory Action announcement](https://www.esma.europa.eu/press-news/esma-news/esma-and-national-authorities-examine-use-ai-investment-services): national authorities will examine investment-service AI in 2027 under existing MiFID II requirements, including client assistants, investment decisions, accountability, approvals, training, third-party/public tools, misleading outputs, bias and human oversight. Existing 0.4–0.8 controls address these themes; the six implemented A12 profiles do not include ESMA. Add a scoped ESMA evidence profile (1.0 regulatory evidence extensions), not a new default enforcement rule.
+- **EU AI Act, 2 December 2026 — binding application milestone.** [Commission implementation timeline](https://ai-act-service-desk.ec.europa.eu/en/ai-act/eu-ai-act-implementation-timeline): the transition for qualifying pre-August providers under Article 50(2) ends; new prohibitions concerning non-consensual intimate synthetic material and child sexual abuse material apply. Existing communication provenance labels are not machine-readable synthetic-content marking evidence. Add conditional provider-role marking/detectability and prohibited-use assurance evidence; external marking and safety systems remain boundaries. Assess statutory exceptions and role before applying controls.
+- **Australia, 10 December 2026 — upcoming binding commencement, not a newly enacted law.** [OAIC APP 1 guidance](https://www.oaic.gov.au/privacy/australian-privacy-principles/australian-privacy-principles-guidelines/chapter-1-app-1-open-and-transparent-management-of-personal-information) and [3 December enforcement announcement](https://www.oaic.gov.au/news/media-centre/oaic-issues-first-infringement-and-compliance-notices-under-new-powers). APP 1.7–1.9 require covered entities to describe personal-information categories and significant decision categories, including substantially and directly decision-supporting automation, in privacy policies. Existing A6 privacy approval and use-case records are foundations; explicit disclosure coverage and version evidence are not demonstrated. Add a conditional disclosure evidence mapping. The December enforcement notices concerned existing privacy-policy duties, not the future ADM obligation.
 
 ---
 
