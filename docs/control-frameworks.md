@@ -413,6 +413,20 @@ Neither item is a legal requirement. They are engineering evidence supporting th
 
 ---
 
+### India: RBI Responsible Adoption of AI (10 December 2026)
+
+[RAAI Guidance, RBI/2026-27/327](https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=13782&Mode=0) is a voluntary, non-prescriptive reference for the financial AI value chain, not a new binding direction (paragraphs 4–10). Existing legal duties remain applicable. It covers traditional, generative and agentic AI.
+
+| Guidance paragraphs | Existing coverage | Proposed delta |
+|---|---|---|
+| 35–43: materiality and human involvement | Use-case materiality, delegated authority, approval and intervention controls | Map existing evidence; assess documented rationale for human involvement as a boundary where necessary |
+| 125–128: provider documentation, risk notifications and agent permissions | Provider register, A4 update gate, A1/A2 authority and A7 environment attestations | Map existing evidence; provider notifications remain external evidence |
+| 147–150: fair treatment, AI disclosure and understandable principal factors | Client interaction records, communication controls, claims provenance and A3 outcomes | Map existing evidence; customer-facing disclosure and explanation delivery must be evidenced by the domain system, not inferred from internal logs |
+
+The existing A12 implementation defines MAS, HKMA-ART, FSB, OCC, SEC and FCA profiles but not RBI. Add a versioned **RBI-RAAI** evidence profile under 1.0, with paragraph-level citations, explicit applicability and boundary/unknown states. No new default runtime policy is implied. The profile is a voluntary reference mapping, not a certification.
+
+---
+
 ## X. What Kognita Deliberately Does Not Become
 
 Five domains are marked **Boundary**: the truth layer, calculation engines, evaluation harnesses, sandboxes and challenger models. Kognita's role in each is the same. It refuses to let an output through unless the authoritative system was used, and it records that it was. Building those systems inside Kognita would contradict the design rule above, because it would make Kognita the thing being governed.
