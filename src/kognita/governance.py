@@ -534,15 +534,24 @@ def supersede_policy(
     if evidence is not None and session.get_bind().dialect.name == "postgresql":
         # The append lock comes before the row, the order a policy load uses.
         _serialize_postgres_writes(session)
+    # The caller's copy may be out of date. Lock the row, then read it again, so
+    # a row another writer has closed is refused. The flush comes first: it
+    # refuses an edit the caller made to the copy, which the re-read would drop.
+    session.flush()
+    table = Policy.__table__
+    session.connection().execute(
+        table.update().where(table.c.id == policy.id).values(effective_to=table.c.effective_to)
+    )
+    session.refresh(policy)
     start = as_utc(policy.effective_from)
     end = as_utc(policy.effective_to)
+    if end is not None:
+        raise PolicyEditError("policy is already closed")
     if start is None or start > at or not policy.is_effective(at):
         raise PolicyEditError(
             "policy is not effective at this instant; a policy that has not "
             "yet come into force can be edited in place"
         )
-    if end is not None and end <= at:
-        raise PolicyEditError("policy is already closed")
     policy.effective_to = at
     successor_rule = _copy_rule(policy.rule if rule is None else rule)
     if "id" in policy.rule:
