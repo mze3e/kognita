@@ -2499,8 +2499,8 @@ def rule_owners(session: Session, *, at: datetime) -> dict[str, str]:
     with no owner here is the operator's.
 
     A load recorded before events held hashes is read from its changed ids. For
-    such a rule, a ``supersede_policy`` call without evidence leaves no trace,
-    and the pack still owns it.
+    such a rule, a change made without evidence, as by ``supersede_policy``
+    without a writer, leaves no trace, and the pack still owns it.
     """
     recorded: dict[str, tuple[str, list[str] | None]] = {}
     events = session.exec(
