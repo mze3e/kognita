@@ -27,6 +27,7 @@ from kognita.db import create_all, make_engine, session_scope
 from kognita.envelope import Envelope, RuleContext
 from kognita.evidence import EvidenceWriter
 from kognita.gateway import ClientConfiguration
+from kognita.exceptions import PolicyEditError
 from kognita.governance import decide, load_snapshot, supersede_policy
 from kognita.models import EvidenceEvent, Policy
 from fixtures.agents import register
@@ -1124,3 +1125,149 @@ def test_a_load_that_waits_for_the_lock_leaves_one_version_in_force(tmp_path, mo
     with session_scope(make_engine(tmp_path / "store.db")) as session:
         rows = session.exec(select(Policy)).all()
         assert sum(row.effective_to is None for row in rows) == 1
+
+
+@pytest.mark.parametrize("evidenced", [True, False])
+@pytest.mark.parametrize("replaced_by", ["load", "supersede"])
+def test_a_row_replaced_since_it_was_read_cannot_be_superseded(tmp_path, evidenced, replaced_by):
+    """Acting on the copy read earlier would leave two versions of the rule in force."""
+    from sqlmodel import Session
+
+    _pack_dir(tmp_path, "start", {"mandate": "KP"})
+    _pack_dir(tmp_path, "newer", {"mandate": "IR"})
+    db = tmp_path / "store.db"
+
+    def policy_load(name):
+        return main(["policy", "load", str(tmp_path / "user" / name / "policy" / "mandate.yaml"), "--db", str(db)])
+
+    def replace(session, row, location, writer):
+        supersede_policy(session, row, at=datetime.now(timezone.utc),
+                         rule={**row.rule, "deny": {"actor_location": [location]}}, evidence=writer)
+
+    assert policy_load("start") == 0
+    engine = make_engine(db)
+    writer = EvidenceWriter(engine) if evidenced else None
+    with Session(engine) as stale:
+        row = stale.exec(select(Policy)).one()
+        assert row.rule["id"] == "mandate"
+        if replaced_by == "load":
+            assert policy_load("newer") == 0
+        else:
+            with session_scope(engine) as other:
+                replace(other, other.exec(select(Policy)).one(), "IR", writer)
+        with pytest.raises(PolicyEditError, match="closed"):
+            replace(stale, row, "XX", writer)
+        stale.rollback()
+    assert _in_force(tmp_path) == {"mandate": ["IR"]}
+
+
+def test_an_edited_row_is_still_refused_when_superseded(tmp_path):
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    with pytest.raises(PolicyEditError, match="in-place edit"):
+        with session_scope(make_engine(tmp_path / "store.db")) as session:
+            row = session.exec(select(Policy)).one()
+            row.citation = "changed"
+            supersede_policy(session, row, at=datetime.now(timezone.utc))
+
+
+def test_a_row_read_in_another_session_can_be_superseded(tmp_path):
+    from sqlmodel import Session
+
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    engine = make_engine(tmp_path / "store.db")
+    with Session(engine) as reader:
+        row = reader.exec(select(Policy)).one()
+    with session_scope(engine) as writer:
+        supersede_policy(writer, row, at=datetime.now(timezone.utc),
+                         rule={**row.rule, "deny": {"actor_location": ["IR"]}})
+    assert _in_force(tmp_path) == {"mandate": ["IR"]}
+
+
+def test_two_supersedes_at_once_leave_one_version_in_force(tmp_path, monkeypatch):
+    """Both hold a copy of the live row. Without the lock, both would replace it."""
+    from threading import Barrier, BrokenBarrierError, Thread
+
+    from sqlmodel import Session
+
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    engine = make_engine(tmp_path / "store.db")
+    reread, meet, results = Session.refresh, Barrier(2), []
+
+    def refresh_then_wait(self, instance, *args, **kwargs):
+        reread(self, instance, *args, **kwargs)
+        try:
+            meet.wait(1)  # times out when the other call is held at the lock
+        except BrokenBarrierError:
+            pass
+
+    both_read = Barrier(2)
+
+    def replace(location):
+        with Session(engine) as session:
+            row = session.exec(select(Policy)).one()
+            both_read.wait(10)
+            try:
+                supersede_policy(session, row, at=datetime.now(timezone.utc),
+                                 rule={**row.rule, "deny": {"actor_location": [location]}})
+                session.commit()
+                results.append("replaced")
+            except PolicyEditError:
+                results.append("refused")
+
+    monkeypatch.setattr(Session, "refresh", refresh_then_wait)
+    threads = [Thread(target=replace, args=(location,)) for location in ("IR", "SY")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    assert sorted(results) == ["refused", "replaced"]
+    assert len(_in_force(tmp_path)["mandate"]) == 1
+
+
+@pytest.mark.parametrize("window", [{"effective_from": datetime(2999, 1, 1, tzinfo=timezone.utc)},
+                                    {"effective_to": datetime(2999, 1, 1, tzinfo=timezone.utc)}, {}])
+def test_a_row_that_is_not_stored_cannot_be_superseded(tmp_path, window):
+    """A refused call writes nothing, even when the caller commits afterwards."""
+    from sqlmodel import Session
+
+    engine = make_engine(tmp_path / "store.db")
+    create_all(engine)
+    with Session(engine) as session:
+        row = Policy(regime="R", rule_type="ATTRIBUTE_DENYLIST", applies_to="*", citation="c", rule={"id": "m"},
+                     **{"effective_from": datetime(2020, 1, 1, tzinfo=timezone.utc), **window})
+        with pytest.raises(PolicyEditError, match="not stored"):
+            supersede_policy(session, row, at=datetime.now(timezone.utc))
+        session.commit()
+        assert session.exec(select(Policy)).all() == []
+
+
+def test_a_nested_edit_is_refused_when_superseded(tmp_path):
+    """The database layer does not notice this edit, and reading again would drop it."""
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    with pytest.raises(PolicyEditError, match="in-place edit"):
+        with session_scope(make_engine(tmp_path / "store.db")) as session:
+            row = session.exec(select(Policy)).one()
+            row.rule["deny"]["actor_location"] = ["IR"]
+            supersede_policy(session, row, at=datetime.now(timezone.utc))
+    assert _in_force(tmp_path) == {"mandate": ["KP"]}
+
+
+def test_a_scheduled_row_with_a_non_utc_start_can_be_superseded(tmp_path):
+    """Reading it again changes the offset, which is not an edit."""
+    from datetime import timedelta
+
+    engine = make_engine(tmp_path / "store.db")
+    create_all(engine)
+    start = datetime(2999, 1, 1, tzinfo=timezone(timedelta(hours=8)))
+    with session_scope(engine) as session:
+        session.add(Policy(regime="R", rule_type="ATTRIBUTE_DENYLIST", applies_to="*", citation="c",
+                           rule={"id": "m"}, effective_from=start))
+    with session_scope(engine) as session:
+        row = session.exec(select(Policy)).one()
+        supersede_policy(session, row, at=datetime(2999, 6, 1, tzinfo=timezone.utc))
+    with session_scope(engine) as session:
+        assert len(session.exec(select(Policy)).all()) == 2

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Callable, Sequence
 
+from sqlalchemy import inspect as sa_inspect
 from sqlmodel import Session, select
 
 from kognita.canonical import canonical_hash, canonical_json
@@ -530,19 +531,44 @@ def supersede_policy(
 
     The closed row keeps the rule that already ran. The successor is a new
     row starting at ``at``. An in-place edit of the closed row is refused.
+
+    Do not lock the policy row before calling. On PostgreSQL this takes the
+    lock a policy load holds first, so a row already locked can deadlock.
     """
-    if evidence is not None and session.get_bind().dialect.name == "postgresql":
-        # The append lock comes before the row, the order a policy load uses.
+    if sa_inspect(policy).transient:
+        # Attaching it would insert the row before the checks below.
+        raise PolicyEditError("policy is not stored; load or add it first")
+    if session.get_bind().dialect.name == "postgresql":
+        # A policy load holds this lock from before it reads until it commits.
+        # It comes before the row lock, the order a load uses.
         _serialize_postgres_writes(session)
+    # The caller's copy may be out of date. Lock the row, then read it again, so
+    # a row another writer has closed is refused. The flush comes first: it
+    # refuses an edit the caller made to the copy, which the re-read would drop.
+    session.add(policy)
+    session.flush()
+    table = Policy.__table__
+    # A change inside the rule is not seen as an edit by the flush.
+    stored = session.connection().execute(
+        select(table.c.rule).where(table.c.id == policy.id)
+    ).scalar_one_or_none()
+    if stored is not None and canonical_json(policy.rule) != canonical_json(stored):
+        raise PolicyEditError(
+            "in-place edit of an effective policy; changes must be new effective-dated rows"
+        )
+    session.connection().execute(
+        table.update().where(table.c.id == policy.id).values(effective_to=table.c.effective_to)
+    )
+    session.refresh(policy)
     start = as_utc(policy.effective_from)
     end = as_utc(policy.effective_to)
+    if end is not None:
+        raise PolicyEditError("policy is already closed")
     if start is None or start > at or not policy.is_effective(at):
         raise PolicyEditError(
             "policy is not effective at this instant; a policy that has not "
             "yet come into force can be edited in place"
         )
-    if end is not None and end <= at:
-        raise PolicyEditError("policy is already closed")
     policy.effective_to = at
     successor_rule = _copy_rule(policy.rule if rule is None else rule)
     if "id" in policy.rule:

@@ -324,3 +324,55 @@ def test_outcomes_refuse_nonrefreshing_transaction_isolation(_store, isolation):
             record_outcome(session, 'unknown', {}, evidence=_Writer(engine), actor_id='owner')
         session.rollback()
         assert _verify(session) == 0
+
+
+def test_a_supersede_without_evidence_waits_for_a_running_policy_load(_store, tmp_path, monkeypatch):
+    """Without the wait, both replace the row and two versions stay in force."""
+    import threading
+    import time
+    from datetime import datetime, timezone
+
+    from kognita import cli, policy as policy_module
+    from kognita.exceptions import PolicyEditError
+    from kognita.governance import supersede_policy
+    from kognita.models import Policy
+
+    engine, url = _store
+
+    def rule_file(location):
+        path = tmp_path / f'{location}.yaml'
+        path.write_text(
+            'id: mandate\nregime: LOCATION\nrule_type: ATTRIBUTE_DENYLIST\ncitation: "test"\n'
+            'effective_from: "2020-01-01T00:00:00+00:00"\n'
+            f'rule:\n  deny:\n    actor_location:\n      - {location}\n  on_violation: fail\n',
+            encoding='utf-8',
+        )
+        return str(path)
+
+    assert cli.main(['policy', 'load', rule_file('KP'), '--db', url]) == 0
+    read, reads, loaded = threading.Event(), [], []
+    real = policy_module._rows_by_rule_id
+
+    def pause_after_the_last_read(session, at):
+        found = real(session, at)
+        reads.append(True)
+        if len(reads) == 2:  # the rows the load is about to write
+            read.set()
+            time.sleep(1.5)
+        return found
+
+    monkeypatch.setattr(policy_module, '_rows_by_rule_id', pause_after_the_last_read)
+    path = rule_file('IR')
+    load = threading.Thread(target=lambda: loaded.append(cli.main(['policy', 'load', path, '--db', url])))
+    with _Session(engine) as session:
+        row = session.exec(_select(Policy)).one()
+        load.start()
+        assert read.wait(30)
+        with pytest.raises(PolicyEditError, match='closed'):
+            supersede_policy(session, row, at=datetime.now(timezone.utc),
+                             rule={**row.rule, 'deny': {'actor_location': ['SY']}})
+    load.join(30)
+    assert loaded == [0]
+    with _Session(engine) as session:
+        live = session.exec(_select(Policy).where(Policy.effective_to == None)).all()  # noqa: E711
+        assert [row.rule['deny']['actor_location'] for row in live] == [['IR']]
