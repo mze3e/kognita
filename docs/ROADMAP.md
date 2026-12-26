@@ -1183,10 +1183,36 @@ Treat these as **test-first verification packages**; only confirmed failures bec
 
 ---
 
+## 1.0 RC1 "Regulatory Evidence" (Planned)
+
+**Timeline:** to be decided. It comes before 1.0 (Q2 2028). The EU (2 December 2026) and Australian (10 December 2026) dates below have already passed, so deployments they apply to need this before 1.0.
+
+None of this is built. A12 currently has MAS, HKMA-ART, FSB, OCC, SEC and FCA profiles only. The items add evidence profiles and, where stated, configured approval gates. They add no universal default restriction and claim no legal compliance.
+
+### Regulatory evidence extensions (planned)
+
+- [ ] ESMA 2027 CSA profile: map existing use-case approvals, accountable ownership, training, suitability/claims checks, bias evaluation, third-party oversight and human review to point-in-time evidence; distinguish missing, external and not-applicable evidence. Test that no evidence is inferred from profile membership alone.
+- [ ] EU Article 50(2): for institution-classified in-scope provider deployments, record external machine-readable marking/detectability test evidence bound to output type and deployment version, documented exceptions, and prohibited-use safety evaluation evidence. Missing or stale required evidence blocks configured approval; do not build a watermarking or content safety engine.
+- [ ] Australian APP 1.7–1.9: capture institution-approved applicability, personal-information categories, decision categories, solely automated versus substantial/direct decision support (including refusal or failure), and published privacy-policy version/reference. Report unmapped categories and invalidate disclosure approval on material changes. Legal classification and publication remain external.
+
+### RBI RAAI evidence and customer recourse (proposed)
+
+- [ ] **RBI RAAI evidence profile (proposed):** extend A12 with a versioned RBI-RAAI profile for the voluntary 10 December 2026 guidance. Map materiality, human involvement, provider assurance, agent authority, customer transparency, human review, grievance redress and outcome evidence to existing controls; explicitly report external evidence and unknowns rather than infer compliance. Add point-in-time and missing-evidence tests; no default policy changes. See [control-frameworks.md](control-frameworks.md#india-rbi-responsible-adoption-of-ai-10-december-2026).
+- [ ] **RBI customer recourse acceptance (proposed, paragraphs 151–153):** reuse PWM `Complaint` / `ComplaintOutcome`, original interaction and decision evidence and the proposed E8 attested human-service handoff. Run the [fictional AI recourse acceptance cases](ontology/pwm/examples/ai-recourse-acceptance.md): prove the conventional channel and authorized review; require verified disposition from the existing grievance system before marking resolved; report acknowledgment-only, missing or mismatched disposition evidence as unresolved/unknown. The case system remains authoritative; no new complaints module, runtime policy or automatically inferred compliance.
+
+### Definition of Done
+
+- [ ] ESMA and RBI-RAAI profiles are versioned, selectable from the assurance CLI and produce point-in-time reports.
+- [ ] Acceptance: negative tests for missing/stale evidence, explicit applicability and exceptions, and point-in-time reconstruction. No universal default restrictions or claims of legal compliance.
+- [ ] Every item above is delivered, or explicitly marked boundary or deferred with a reason.
+
+---
+
 ## 1.0 "Production Ready"
 
 **Timeline:** Q2 2028
 
+- **RC1 complete:** the [1.0 RC1](#10-rc1-regulatory-evidence-planned) definition of done is met
 - **Benchmarks:** decision latency p50 and p99, evidence write throughput, gateway overhead, resume time; published with hardware specs
 - **Docs rewrite:** lead with the problem ("prove an AI request was allowed before any data moved"), scenarios by industry, glossary, honest comparison with content guardrails and AI gateways
 - **Ten single-file examples**, each runnable in under five minutes and tested in CI, including the AI gateway, the MCP proxy, a policy-only YAML deployment, an approval workflow, and an evidence audit
@@ -1194,20 +1220,10 @@ Treat these as **test-first verification packages**; only confirmed failures bec
 - **Control framework acceptance:** all twelve non-negotiable controls demonstrated, and every one of the 40 domains in [control-frameworks.md](control-frameworks.md) either covered or explicitly marked boundary or out of scope
 - **Wealth AI framework acceptance:** all fifteen non-negotiable controls demonstrated, every one of the 70 controls in [control-frameworks.md](control-frameworks.md) covered or explicitly marked boundary or out of scope, and the overarching test passed on a real interaction: the bank can explain, control, stop and reconstruct it
 - **MAS guidelines acceptance:** every paragraph of the MAS Guidelines on AI Risk Management mapped in [control-frameworks.md](control-frameworks.md) either covered or explicitly marked boundary or out of scope, with Sections 3 and 4 met by the 0.4 release ahead of 7 October 2027
-- **RBI RAAI evidence profile (proposed):** extend A12 with a versioned RBI-RAAI profile for the voluntary 10 December 2026 guidance. Map materiality, human involvement, provider assurance, agent authority, customer transparency, human review, grievance redress and outcome evidence to existing controls; explicitly report external evidence and unknowns rather than infer compliance. Add point-in-time and missing-evidence tests; no default policy changes. See [control-frameworks.md](control-frameworks.md#india-rbi-responsible-adoption-of-ai-10-december-2026).
-- **RBI customer recourse acceptance (proposed, paragraphs 151–153):** reuse PWM `Complaint` / `ComplaintOutcome`, original interaction and decision evidence and the proposed E8 attested human-service handoff. Run the [fictional AI recourse acceptance cases](ontology/pwm/examples/ai-recourse-acceptance.md): prove the conventional channel and authorized review; require verified disposition from the existing grievance system before marking resolved; report acknowledgment-only, missing or mismatched disposition evidence as unresolved/unknown. The case system remains authoritative; no new complaints module, runtime policy or automatically inferred compliance.
 - **Graduation checklist:** coverage above 85 percent, published benchmarks, external security review, at least one production deployment in a regulated domain
 - **Agent-execution assurance (proposed acceptance extension):** complete the Agent Execution Interoperability and Assurance conformance matrix or explicitly document unimplemented/unsupported cases; prove nested-tool authorization, approval freshness, identity continuity, externally verified outcomes and reconstruction against the published supported-topology threat model. Percentages and zero-bypass targets apply to the **defined test suite**, not all possible attacks.
 
 ---
-
-### Regulatory evidence extensions (planned)
-
-- ESMA 2027 CSA profile: map existing use-case approvals, accountable ownership, training, suitability/claims checks, bias evaluation, third-party oversight and human review to point-in-time evidence; distinguish missing, external and not-applicable evidence. Test that no evidence is inferred from profile membership alone.
-- EU Article 50(2): for institution-classified in-scope provider deployments, record external machine-readable marking/detectability test evidence bound to output type and deployment version, documented exceptions, and prohibited-use safety evaluation evidence. Missing or stale required evidence blocks configured approval; do not build a watermarking or content safety engine.
-- Australian APP 1.7–1.9: capture institution-approved applicability, personal-information categories, decision categories, solely automated versus substantial/direct decision support (including refusal or failure), and published privacy-policy version/reference. Report unmapped categories and invalidate disclosure approval on material changes. Legal classification and publication remain external.
-- Acceptance: negative tests for missing/stale evidence, explicit applicability and exceptions, and point-in-time reconstruction. No universal default restrictions or claims of legal compliance. Prioritize applicable deadline-driven deployments independently of the 1.0 release date.
-
 
 ## Evaluated and Rejected
 
