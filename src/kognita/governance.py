@@ -29,7 +29,7 @@ from sqlmodel import Session, select
 from kognita.canonical import canonical_hash, canonical_json
 from kognita.classify import PatternClassifier, classifier_record, most_sensitive
 from kognita.envelope import Check, Envelope, Evaluation, RuleContext, envelope_hash
-from kognita.evidence import EvidenceWriter
+from kognita.evidence import EvidenceWriter, _serialize_postgres_writes
 from kognita.exceptions import PolicyEditError
 from kognita.approvals import open_approval
 from kognita.breaker import (
@@ -531,6 +531,9 @@ def supersede_policy(
     The closed row keeps the rule that already ran. The successor is a new
     row starting at ``at``. An in-place edit of the closed row is refused.
     """
+    if evidence is not None and session.get_bind().dialect.name == "postgresql":
+        # The append lock comes before the row, the order a policy load uses.
+        _serialize_postgres_writes(session)
     start = as_utc(policy.effective_from)
     end = as_utc(policy.effective_to)
     if start is None or start > at or not policy.is_effective(at):
@@ -541,11 +544,16 @@ def supersede_policy(
     if end is not None and end <= at:
         raise PolicyEditError("policy is already closed")
     policy.effective_to = at
+    successor_rule = _copy_rule(policy.rule if rule is None else rule)
+    if "id" in policy.rule:
+        # Without its id the successor is a different rule, and the next load
+        # of the old one would put it back beside this.
+        successor_rule.setdefault("id", policy.rule["id"])
     successor = Policy(
         regime=policy.regime,
         rule_type=policy.rule_type,
         applies_to=policy.applies_to,
-        rule=_copy_rule(policy.rule if rule is None else rule),
+        rule=successor_rule,
         citation=policy.citation if citation is None else citation,
         effective_from=at,
     )
