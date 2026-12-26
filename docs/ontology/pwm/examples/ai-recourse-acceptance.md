@@ -1,6 +1,6 @@
 # AI-assisted client decision recourse: proposed acceptance cases
 
-**Status:** Proposed integration acceptance specification for RBI-RAAI (A12) and human-service handoff evidence (E8). These cases are not evidence of implemented runtime enforcement or a passed test. The [RBI guidance of 10 December 2026](https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=13782&Mode=0), paragraphs 151–153, is voluntary; existing applicable legal duties remain separate.
+**Status:** Proposed integration acceptance specification for RBI-RAAI (A12, planned for 1.0 RC1) and human-service handoff evidence (E8). These cases are not evidence of implemented runtime enforcement or a passed test. The [RBI guidance of 10 December 2026](https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=13782&Mode=0), paragraphs 151–153, is voluntary; existing applicable legal duties remain separate.
 
 ## Fixture and evidence boundary
 
