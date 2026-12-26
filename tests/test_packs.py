@@ -1203,9 +1203,12 @@ def test_two_supersedes_at_once_leave_one_version_in_force(tmp_path, monkeypatch
         except BrokenBarrierError:
             pass
 
+    both_read = Barrier(2)
+
     def replace(location):
         with Session(engine) as session:
             row = session.exec(select(Policy)).one()
+            both_read.wait(10)
             try:
                 supersede_policy(session, row, at=datetime.now(timezone.utc),
                                  rule={**row.rule, "deny": {"actor_location": [location]}})
@@ -1222,3 +1225,32 @@ def test_two_supersedes_at_once_leave_one_version_in_force(tmp_path, monkeypatch
         thread.join(20)
     assert sorted(results) == ["refused", "replaced"]
     assert len(_in_force(tmp_path)["mandate"]) == 1
+
+
+@pytest.mark.parametrize("window", [{"effective_from": datetime(2999, 1, 1, tzinfo=timezone.utc)},
+                                    {"effective_to": datetime(2999, 1, 1, tzinfo=timezone.utc)}, {}])
+def test_a_row_that_is_not_stored_cannot_be_superseded(tmp_path, window):
+    """A refused call writes nothing, even when the caller commits afterwards."""
+    from sqlmodel import Session
+
+    engine = make_engine(tmp_path / "store.db")
+    create_all(engine)
+    with Session(engine) as session:
+        row = Policy(regime="R", rule_type="ATTRIBUTE_DENYLIST", applies_to="*", citation="c", rule={"id": "m"},
+                     **{"effective_from": datetime(2020, 1, 1, tzinfo=timezone.utc), **window})
+        with pytest.raises(PolicyEditError, match="not stored"):
+            supersede_policy(session, row, at=datetime.now(timezone.utc))
+        session.commit()
+        assert session.exec(select(Policy)).all() == []
+
+
+def test_a_nested_edit_is_refused_when_superseded(tmp_path):
+    """The database layer does not notice this edit, and reading again would drop it."""
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    with pytest.raises(PolicyEditError, match="in-place edit"):
+        with session_scope(make_engine(tmp_path / "store.db")) as session:
+            row = session.exec(select(Policy)).one()
+            row.rule["deny"]["actor_location"] = ["IR"]
+            supersede_policy(session, row, at=datetime.now(timezone.utc))
+    assert _in_force(tmp_path) == {"mandate": ["KP"]}
