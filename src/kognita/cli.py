@@ -31,7 +31,13 @@ from kognita.breaker import (
 )
 from kognita.canonical import canonical_json
 from kognita.db import create_all, make_engine, session_scope
-from kognita.evidence import ChainBreak, EvidenceWriter, export_chain, verify_chain
+from kognita.evidence import (
+    ChainBreak,
+    EvidenceWriter,
+    _serialize_postgres_writes,
+    export_chain,
+    verify_chain,
+)
 from kognita.revocation import DIMENSIONS, RevocationError, reinstate, revoke
 from kognita.exceptions import ConfigError
 from kognita.gateway import ClientConfiguration, Gateway
@@ -55,6 +61,7 @@ from kognita.policy import (
     PolicyLanguageError,
     apply_change,
     blocking_findings,
+    claim_rules,
     compile_rules,
     diff_sets,
     explain,
@@ -450,15 +457,57 @@ def _load_named_pack(args: argparse.Namespace) -> Any:
     if findings:
         _print_findings(findings)
         return 1
-    _compile_policy(
-        args.db,
-        pack.policies,
-        source=pack.policy_dir,
-        close_absent=False,
-        pack=pack.name,
-        source_hash_value=load_source_hash(pack, args.overlay),
-    )
+    digest = load_source_hash(pack, args.overlay)
+    try:
+        _compile_policy(
+            args.db,
+            pack.policies,
+            source=pack.policy_dir,
+            close_absent=False,
+            pack=pack.name,
+            source_hash_value=digest,
+        )
+    except _RulesTaken as exc:
+        _record_refused_load(args.db, pack, digest, exc.taken)
+        for rule_id, owner in sorted(exc.taken.items()):
+            held = f"belongs to pack {owner!r}" if owner else "was not loaded from a pack"
+            print(
+                f"{pack.name} not loaded: rule {rule_id!r} is in force or scheduled and {held}",
+                file=sys.stderr,
+            )
+        return 1
+    except PolicyLanguageError as exc:
+        return _policy_error(exc)
     return pack
+
+
+class _RulesTaken(Exception):
+    """A pack names rules that belong to someone else. Nothing was written."""
+
+    def __init__(self, taken: dict[str, str]) -> None:
+        self.taken = taken
+        super().__init__("rules belong to another owner")
+
+
+def _record_refused_load(db: str, pack: Any, digest: str, taken: dict[str, str]) -> None:
+    engine = make_engine(db)
+    with session_scope(engine) as session:
+        _begin_write(session)
+        EvidenceWriter(engine).emit(
+            session,
+            correlation_id=f"pack-load:{pack.name}",
+            event_type=EventType.POLICY_CHANGE,
+            actor_type=ActorType.SYSTEM,
+            actor_id="kognita packs load",
+            payload={
+                "action": "PACK_LOAD_REFUSED",
+                "pack": pack.name,
+                "version": pack.version,
+                "reason": "rule-owner",
+                "rules": dict(sorted(taken.items())),
+                "source_hash": digest,
+            },
+        )
 
 
 def _hmac_key(path: str | None) -> bytes | None:
@@ -1006,6 +1055,14 @@ def _changed_ids(before: Any, after: Any) -> tuple[list[str], list[str], list[st
     return added, modified, removed
 
 
+def _begin_write(session: Any) -> None:
+    """Take the write lock before reading, so two loads cannot act on the same state."""
+    if session.get_bind().dialect.name == "postgresql":
+        _serialize_postgres_writes(session)
+    else:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
 def _compile_policy(
     db: str,
     policies: Any,
@@ -1018,19 +1075,30 @@ def _compile_policy(
     """Compile rows and, when any stored row changes, append POLICY_CHANGE.
 
     The event is written in the same transaction as the rows. A load that
-    writes nothing appends nothing. A pack load names the pack and uses the
-    hash of the files that were compiled.
+    writes nothing appends nothing. A pack load names the pack and the rules it
+    owns, and uses the hash of the files that were compiled.
+
+    A pack that names another owner's rule raises before any row is written.
+    Rules an earlier version of the pack loaded, and this one drops, stay in
+    force and are printed.
     """
     engine = make_engine(db)
     create_all(engine)
     moment = datetime.now(timezone.utc)
     digest = source_hash(source) if source_hash_value is None else source_hash_value
+    claim = None
     with session_scope(engine) as session:
+        _begin_write(session)
+        if pack:
+            claim = claim_rules(session, policies, pack, at=moment)
+            if claim.taken:
+                raise _RulesTaken(claim.taken)
         before = policies_from_session(session, at=moment)
         written = compile_rules(session, policies, at=moment, close_absent=close_absent)
         after = policies_from_session(session, at=moment)
         added, modified, removed = _changed_ids(before, after)
-        if added or modified or removed:
+        # A pack's scheduled rule changes no rule in force, but it has an owner.
+        if added or modified or removed or (claim and written):
             payload: dict[str, Any] = {
                 "action": "LOAD",
                 "added": added,
@@ -1038,8 +1106,11 @@ def _compile_policy(
                 "removed": removed,
                 "source_hash": digest,
             }
-            if pack:
+            if claim:
                 payload["pack"] = pack
+                payload["rules"] = list(claim.owned)
+                if claim.dropped:
+                    payload["dropped"] = list(claim.dropped)
             EvidenceWriter(engine).emit(
                 session,
                 correlation_id="policy-load" if not pack else f"pack-load:{pack}",
@@ -1048,7 +1119,9 @@ def _compile_policy(
                 actor_id="kognita policy load" if not pack else "kognita packs load",
                 payload=payload,
             )
-        return written
+    for rule_id in claim.dropped if claim else ():
+        print(f"still in force or scheduled, no longer in {pack}: {rule_id}", file=sys.stderr)
+    return written
 
 
 def _policies_in(db: str, as_of: datetime | None) -> Any:

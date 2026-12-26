@@ -26,12 +26,13 @@ from kognita.envelope import Check, Envelope
 from kognita.facts import FreshnessRule
 from kognita.exceptions import KognitaError
 from kognita.governance import PolicySnapshot, decide
-from kognita.models import Policy, as_utc, utcnow
+from kognita.models import EvidenceEvent, Policy, as_utc, utcnow
 from kognita.rules import CORE_RULES
 from kognita.vocabulary import (
     COMMUNICATION_LEVELS,
     DISCLOSURE_TRIGGERS,
     CheckResult,
+    EventType,
     Outcome,
 )
 
@@ -2467,6 +2468,79 @@ def _stored_body(row: Policy) -> tuple[Any, ...]:
     )
 
 
+def rule_owners(session: Session) -> dict[str, str]:
+    """The pack each rule id was last loaded from, read from the evidence chain.
+
+    A rule loaded by ``policy load`` has no entry: it belongs to the operator.
+    A load recorded before events listed ``rules`` is read from its changes.
+    """
+    owners: dict[str, str] = {}
+    events = session.exec(
+        select(EvidenceEvent)
+        .where(EvidenceEvent.event_type == EventType.POLICY_CHANGE)
+        .order_by(EvidenceEvent.sequence)  # type: ignore[arg-type]
+    ).all()
+    for event in events:
+        body = dict(event.payload or {})
+        if body.get("action") != "LOAD":
+            continue
+        if canonical_hash(body) != event.payload_hash:
+            raise PolicyLanguageError(
+                f"evidence payload at sequence {event.sequence} does not match its hash"
+            )
+        for rule_id in body.get("removed") or []:
+            owners.pop(rule_id, None)
+        changed = [*(body.get("added") or []), *(body.get("modified") or [])]
+        pack = body.get("pack")
+        if isinstance(pack, str) and pack:
+            owners.update(dict.fromkeys(body.get("rules") or changed, pack))
+        else:
+            for rule_id in changed:
+                owners.pop(rule_id, None)
+    return owners
+
+
+@dataclass(frozen=True)
+class PackClaim:
+    """What a pack may write. ``taken`` maps a refused rule id to its owner, or ""."""
+
+    owned: tuple[str, ...]
+    taken: dict[str, str]
+    dropped: tuple[str, ...]
+
+
+def claim_rules(
+    session: Session, policies: PolicySet, pack: str, *, at: datetime
+) -> PackClaim:
+    """Decide which rule ids ``pack`` may write, before anything is written.
+
+    A rule belongs to the pack that loaded it. A rule in force or scheduled that
+    belongs to another pack is taken, even when the two are the same today,
+    because the next version of either could change it. A rule no pack loaded is
+    taken unless it is the same rule. ``dropped`` is what this pack loaded
+    before, still in force or scheduled, and no longer contains.
+    """
+    owners = rule_owners(session)
+    bodies: dict[str, list[tuple[Any, ...]]] = {}
+    for row in session.exec(select(Policy)).all():
+        ident = _row_rule_id(row)
+        end = as_utc(row.effective_to)
+        if ident is not None and (end is None or end > at):
+            bodies.setdefault(ident, []).append(_stored_body(row))
+    owned: list[str] = []
+    taken: dict[str, str] = {}
+    for rule in policies.rules:
+        if rule.id not in bodies or owners.get(rule.id) == pack:
+            owned.append(rule.id)
+        elif rule.id in owners:
+            taken[rule.id] = owners[rule.id]
+        elif any(body != _body(rule) for body in bodies[rule.id]):
+            taken[rule.id] = ""
+    incoming = {rule.id for rule in policies.rules}
+    dropped = sorted(i for i in bodies if owners.get(i) == pack and i not in incoming)
+    return PackClaim(owned=tuple(sorted(owned)), taken=taken, dropped=tuple(dropped))
+
+
 def compile_rules(
     session: Session,
     policies: PolicySet,
@@ -2484,6 +2558,9 @@ def compile_rules(
     With ``close_absent``, an effective row whose id is not in ``policies`` is
     closed at ``at``. A directory load and a change load pass that, because the
     set they compile is the whole policy. A single-file load does not.
+
+    This does not check which pack a rule belongs to. ``kognita packs load``
+    calls :func:`claim_rules` first, in the same transaction.
     """
     moment = at or utcnow()
     if moment.tzinfo is None:
@@ -2596,6 +2673,7 @@ __all__ = [
     "CLARIFICATION_RE",
     "Explanation",
     "Finding",
+    "PackClaim",
     "PolicyChange",
     "PolicyLanguageError",
     "PolicySet",
@@ -2607,6 +2685,7 @@ __all__ = [
     "apply_change",
     "archive_change",
     "blocking_findings",
+    "claim_rules",
     "compile_rules",
     "diff_sets",
     "emit_yaml",
@@ -2625,6 +2704,7 @@ __all__ = [
     "read_policy_set",
     "render_change",
     "render_explanation",
+    "rule_owners",
     "rule_to_data",
     "run_scenarios",
     "scenario_case",
