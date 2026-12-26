@@ -1114,11 +1114,12 @@ def _compile_policy(
     """
     engine = make_engine(db)
     create_all(engine)
-    moment = datetime.now(timezone.utc)
     digest = source_hash(source) if source_hash_value is None else source_hash_value
     claim = None
     with session_scope(engine) as session:
         _begin_write(session)
+        # Read the clock only now: a load this one waited for starts earlier.
+        moment = datetime.now(timezone.utc)
         if pack:
             claim = claim_rules(session, policies, pack.name, at=moment)
             if claim.taken:

@@ -1095,3 +1095,32 @@ def test_two_packs_loading_the_same_rule_at_once_do_not_both_win(tmp_path):
         codes = list(pool.map(lambda name: _load(tmp_path, name), names))
     assert sorted(codes) == [0, 1, 1, 1]
     assert _in_force(tmp_path) == {"mandate": ["KP"]}
+
+
+def test_a_load_that_waits_for_the_lock_leaves_one_version_in_force(tmp_path, monkeypatch):
+    """Another load commits while this one waits to write."""
+    from kognita import cli
+
+    _pack_dir(tmp_path, "start", {"mandate": "KP"})
+    _pack_dir(tmp_path, "waiting", {"mandate": "IR"})
+    _pack_dir(tmp_path, "first", {"mandate": "XX"})
+    db = str(tmp_path / "store.db")
+
+    def policy_load(name):
+        return main(["policy", "load", str(tmp_path / "user" / name / "policy" / "mandate.yaml"), "--db", db])
+
+    assert policy_load("start") == 0
+    begin, waited = cli._begin_write, []
+
+    def wait_behind_another_load(session):
+        if not waited:
+            waited.append(True)
+            assert policy_load("first") == 0
+        begin(session)
+
+    monkeypatch.setattr(cli, "_begin_write", wait_behind_another_load)
+    assert policy_load("waiting") == 0
+    assert _in_force(tmp_path) == {"mandate": ["IR"]}
+    with session_scope(make_engine(tmp_path / "store.db")) as session:
+        rows = session.exec(select(Policy)).all()
+        assert sum(row.effective_to is None for row in rows) == 1

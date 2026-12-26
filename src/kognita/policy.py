@@ -2493,11 +2493,14 @@ def rule_owners(session: Session, *, at: datetime) -> dict[str, str]:
     """The pack that owns each rule in force or scheduled, read from evidence.
 
     A pack load records the hash of every row it owns. The pack owns a rule only
-    while the rows are the ones it recorded, so any other change to the rule, by
-    ``policy load``, :func:`kognita.governance.supersede_policy` or an edit,
-    makes it the operator's. A rule with no owner here is the operator's.
+    while the rows are the ones it recorded, so any other change to what the rule
+    says, by ``policy load``, :func:`kognita.governance.supersede_policy` or an
+    edit, makes it the operator's. Setting only when a row ends does not. A rule
+    with no owner here is the operator's.
 
-    A load recorded before events held hashes is read from its changed ids.
+    A load recorded before events held hashes is read from its changed ids. For
+    such a rule, a ``supersede_policy`` call without evidence leaves no trace,
+    and the pack still owns it.
     """
     recorded: dict[str, tuple[str, list[str] | None]] = {}
     events = session.exec(
