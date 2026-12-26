@@ -26,7 +26,7 @@ from kognita.envelope import Check, Envelope
 from kognita.facts import FreshnessRule
 from kognita.exceptions import KognitaError
 from kognita.governance import PolicySnapshot, decide
-from kognita.models import EvidenceEvent, Policy, as_utc, utcnow
+from kognita.models import EvidenceEvent, Policy, as_utc, policy_content_hash, utcnow
 from kognita.rules import CORE_RULES
 from kognita.vocabulary import (
     COMMUNICATION_LEVELS,
@@ -2468,13 +2468,38 @@ def _stored_body(row: Policy) -> tuple[Any, ...]:
     )
 
 
-def rule_owners(session: Session) -> dict[str, str]:
-    """The pack each rule id was last loaded from, read from the evidence chain.
+def _open_rows(session: Session, at: datetime) -> dict[str, list[Policy]]:
+    """Rows in force or scheduled at ``at``, by rule id."""
+    found: dict[str, list[Policy]] = {}
+    for row in session.exec(select(Policy)).all():
+        ident = _row_rule_id(row)
+        end = as_utc(row.effective_to)
+        if ident is not None and (end is None or end > at):
+            found.setdefault(ident, []).append(row)
+    return found
 
-    A rule loaded by ``policy load`` has no entry: it belongs to the operator.
-    A load recorded before events listed ``rules`` is read from its changes.
+
+def rule_hashes(session: Session, rule_ids: Iterable[str], *, at: datetime) -> dict[str, list[str]]:
+    """The hash of each row in force or scheduled for ``rule_ids``."""
+    rows = _open_rows(session, at)
+    return {
+        rule_id: sorted(policy_content_hash(row) for row in rows[rule_id])
+        for rule_id in sorted(rule_ids)
+        if rule_id in rows
+    }
+
+
+def rule_owners(session: Session, *, at: datetime) -> dict[str, str]:
+    """The pack that owns each rule in force or scheduled, read from evidence.
+
+    A pack load records the hash of every row it owns. The pack owns a rule only
+    while the rows are the ones it recorded, so any other change to the rule, by
+    ``policy load``, :func:`kognita.governance.supersede_policy` or an edit,
+    makes it the operator's. A rule with no owner here is the operator's.
+
+    A load recorded before events held hashes is read from its changed ids.
     """
-    owners: dict[str, str] = {}
+    recorded: dict[str, tuple[str, list[str] | None]] = {}
     events = session.exec(
         select(EvidenceEvent)
         .where(EvidenceEvent.event_type == EventType.POLICY_CHANGE)
@@ -2482,22 +2507,41 @@ def rule_owners(session: Session) -> dict[str, str]:
     ).all()
     for event in events:
         body = dict(event.payload or {})
-        if body.get("action") != "LOAD":
-            continue
         if canonical_hash(body) != event.payload_hash:
             raise PolicyLanguageError(
-                f"evidence payload at sequence {event.sequence} does not match its hash"
+                [
+                    Finding(
+                        "evidence",
+                        f"evidence payload at sequence {event.sequence} does not match its hash",
+                    )
+                ]
             )
-        for rule_id in body.get("removed") or []:
-            owners.pop(rule_id, None)
+        if body.get("action") == "SUPERSEDE":
+            successor = session.get(Policy, body.get("successor_id"))
+            ident = _row_rule_id(successor) if successor is not None else None
+            if ident is not None:
+                recorded.pop(ident, None)
+        if body.get("action") != "LOAD":
+            continue
         changed = [*(body.get("added") or []), *(body.get("modified") or [])]
+        for rule_id in (*changed, *(body.get("removed") or []), *(body.get("released") or [])):
+            recorded.pop(rule_id, None)
         pack = body.get("pack")
         if isinstance(pack, str) and pack:
-            owners.update(dict.fromkeys(body.get("rules") or changed, pack))
-        else:
-            for rule_id in changed:
-                owners.pop(rule_id, None)
-    return owners
+            rules = body.get("rules")
+            if isinstance(rules, dict):
+                recorded.update({rule_id: (pack, hashes) for rule_id, hashes in rules.items()})
+            else:
+                recorded.update({rule_id: (pack, None) for rule_id in changed})
+    return {
+        rule_id: recorded[rule_id][0]
+        for rule_id, rows in _open_rows(session, at).items()
+        if rule_id in recorded
+        and (
+            recorded[rule_id][1] is None
+            or all(policy_content_hash(row) in (recorded[rule_id][1] or ()) for row in rows)
+        )
+    }
 
 
 @dataclass(frozen=True)
@@ -2520,13 +2564,11 @@ def claim_rules(
     taken unless it is the same rule. ``dropped`` is what this pack loaded
     before, still in force or scheduled, and no longer contains.
     """
-    owners = rule_owners(session)
-    bodies: dict[str, list[tuple[Any, ...]]] = {}
-    for row in session.exec(select(Policy)).all():
-        ident = _row_rule_id(row)
-        end = as_utc(row.effective_to)
-        if ident is not None and (end is None or end > at):
-            bodies.setdefault(ident, []).append(_stored_body(row))
+    owners = rule_owners(session, at=at)
+    bodies = {
+        ident: [_stored_body(row) for row in rows]
+        for ident, rows in _open_rows(session, at).items()
+    }
     owned: list[str] = []
     taken: dict[str, str] = {}
     for rule in policies.rules:
@@ -2554,6 +2596,9 @@ def compile_rules(
     of a different rule body closes that row at ``at`` and inserts the successor
     starting then. The comparison is the rule body, not the window: the file
     keeps the authored ``effective_from``, and the store keeps the history.
+
+    A rule whose row was closed is put back in force from ``at`` when it is
+    loaded again, unless the file itself ends the rule before then.
 
     With ``close_absent``, an effective row whose id is not in ``policies`` is
     closed at ``at``. A directory load and a change load pass that, because the
@@ -2585,7 +2630,10 @@ def compile_rules(
             )
             written += 1
             continue
-        if _stored_body(row) == _body(rule):
+        ended = as_utc(row.effective_to)
+        closed = ended is not None and ended <= moment
+        expired = rule.effective_to is not None and rule.effective_to <= moment
+        if _stored_body(row) == _body(rule) and (expired or not closed):
             continue
         if row.is_effective(moment):
             row.effective_to = moment
@@ -2624,7 +2672,8 @@ def compile_rules(
                 applies_to=rule.applies_to,
                 rule=payload,
                 citation=rule.citation,
-                effective_from=rule.effective_from,
+                # Starting earlier would claim it was in force while it was closed.
+                effective_from=rule.effective_from if expired else max(rule.effective_from, moment),
                 effective_to=rule.effective_to,
             )
         )
@@ -2704,6 +2753,7 @@ __all__ = [
     "read_policy_set",
     "render_change",
     "render_explanation",
+    "rule_hashes",
     "rule_owners",
     "rule_to_data",
     "run_scenarios",

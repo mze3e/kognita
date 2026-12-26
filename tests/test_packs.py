@@ -27,7 +27,7 @@ from kognita.db import create_all, make_engine, session_scope
 from kognita.envelope import Envelope, RuleContext
 from kognita.evidence import EvidenceWriter
 from kognita.gateway import ClientConfiguration
-from kognita.governance import decide, load_snapshot
+from kognita.governance import decide, load_snapshot, supersede_policy
 from kognita.models import EvidenceEvent, Policy
 from fixtures.agents import register
 from kognita.revocation import revoke
@@ -857,7 +857,7 @@ def test_a_pack_can_update_its_own_rule_and_names_the_ones_it_dropped(tmp_path, 
     assert "still in force or scheduled, no longer in first: old" in capsys.readouterr().err
     assert _in_force(tmp_path) == {"mandate": ["SY"], "old": ["IR"]}
     payload = _events(tmp_path / "store.db")[-1][1]
-    assert (payload["modified"], payload["rules"], payload["dropped"]) == (["mandate"], ["mandate"], ["old"])
+    assert (payload["modified"], list(payload["rules"]), payload["dropped"]) == (["mandate"], ["mandate"], ["old"])
     # A dropped rule is still first's while it is in force.
     _pack_dir(tmp_path, "second", {"old": "XX"})
     assert _load(tmp_path, "second") == 1
@@ -884,6 +884,120 @@ def test_a_rule_the_operator_took_over_is_not_replaced_by_its_pack(tmp_path):
     assert main(["policy", "load", str(policy), "--db", str(tmp_path / "store.db")]) == 0
     assert _load(tmp_path, "first") == 1
     assert _in_force(tmp_path) == {"mandate": ["IR"]}
+
+
+def _operator_load(tmp_path: Path, rules: dict[str, str], **kwargs) -> int:
+    _pack_dir(tmp_path, "operator", rules, **kwargs)
+    for rule_id in rules:
+        path = tmp_path / "user" / "operator" / "policy" / f"{rule_id}.yaml"
+        assert main(["policy", "load", str(path), "--db", str(tmp_path / "store.db")]) == 0
+    return 0
+
+
+def test_a_scheduled_rule_the_operator_changed_is_not_replaced_by_its_pack(tmp_path):
+    _pack_dir(tmp_path, "first", {"mandate": "KP"}, starts="2999-01-01")
+    assert _load(tmp_path, "first") == 0
+    _operator_load(tmp_path, {"mandate": "IR"}, starts="2999-01-01")
+    assert _load(tmp_path, "first") == 1
+    assert _in_force(tmp_path) == {"mandate": ["IR"]}
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+@pytest.mark.parametrize("legacy", [True, False])
+def test_a_superseded_rule_is_not_replaced_by_its_pack(tmp_path, monkeypatch, recorded, legacy):
+    if legacy and not recorded:
+        pytest.skip("a load before this change left nothing to compare an unrecorded change with")
+    if legacy:
+        monkeypatch.setattr("kognita.cli.rule_hashes", lambda *a, **k: None)
+    _pack_dir(tmp_path, "first", {"mandate": "XX"})
+    assert _load(tmp_path, "first") == 0
+    engine = make_engine(tmp_path / "store.db")
+    with session_scope(engine) as session:
+        row = session.exec(select(Policy)).one()
+        supersede_policy(
+            session, row, at=datetime.now(timezone.utc),
+            rule={**row.rule, "deny": {"actor_location": ["KP", "IR"]}},
+            evidence=EvidenceWriter(engine) if recorded else None,
+        )
+    assert _load(tmp_path, "first") == 1
+    assert _in_force(tmp_path) == {"mandate": ["KP", "IR"]}
+
+
+def test_an_operator_load_of_the_same_rule_takes_it_over(tmp_path):
+    """The way out when two packs share a rule: both may then load the same copy."""
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    _pack_dir(tmp_path, "second", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    assert _load(tmp_path, "second") == 1
+    _operator_load(tmp_path, {"mandate": "KP"})
+    assert _events(tmp_path / "store.db")[-1][1]["released"] == ["mandate"]
+    count = len(_events(tmp_path / "store.db"))
+    _operator_load(tmp_path, {"mandate": "KP"})
+    assert _load(tmp_path, "first") == _load(tmp_path, "second") == 0
+    assert len(_events(tmp_path / "store.db")) == count
+    _pack_dir(tmp_path, "first", {"mandate": "XX"})
+    assert _load(tmp_path, "first") == 1
+
+
+def test_a_repeated_refusal_is_recorded_once(tmp_path):
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    _pack_dir(tmp_path, "second", {"mandate": "XX"})
+    assert _load(tmp_path, "first") == 0
+    assert [_load(tmp_path, "second") for _ in range(3)] == [1, 1, 1]
+    assert [body["action"] for _, body in _events(tmp_path / "store.db")] == ["LOAD", "PACK_LOAD_REFUSED"]
+
+
+def test_a_refusal_that_cannot_be_recorded_still_refuses_and_says_why(tmp_path, capsys, monkeypatch):
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    _pack_dir(tmp_path, "second", {"mandate": "XX"})
+    assert _load(tmp_path, "first") == 0
+
+    def refuse(self, *args, **kwargs):
+        raise ValueError("T1: unsigned write would break a signed chain")
+
+    monkeypatch.setattr(EvidenceWriter, "emit", refuse)
+    capsys.readouterr()
+    assert _load(tmp_path, "second") == 1
+    err = capsys.readouterr().err
+    assert "belongs to pack 'first'" in err
+    assert "the refusal was not recorded: T1" in err
+
+
+@pytest.mark.parametrize("action", ["LOAD", "OTHER"])
+def test_changed_evidence_stops_a_pack_load(tmp_path, capsys, action):
+    from sqlalchemy import text
+
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    _pack_dir(tmp_path, "second", {"mandate": "XX"})
+    assert _load(tmp_path, "first") == 0
+    with make_engine(tmp_path / "store.db").begin() as connection:
+        connection.execute(text("DROP TRIGGER evidence_events_no_update"))
+        connection.execute(
+            text("UPDATE evidence_events SET payload = :body"),
+            {"body": json.dumps({"action": action, "pack": "second", "added": ["mandate"]})},
+        )
+    capsys.readouterr()
+    assert _load(tmp_path, "second") == 1
+    assert "does not match its hash" in capsys.readouterr().err
+    assert _in_force(tmp_path) == {"mandate": ["KP"]}
+
+
+def test_a_closed_rule_comes_back_from_the_time_it_is_loaded_again(tmp_path):
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    _pack_dir(tmp_path, "operator", {"other": "IR"})
+    policy = tmp_path / "user" / "operator" / "policy"
+    assert main(["policy", "load", str(policy), "--db", str(tmp_path / "store.db")]) == 0
+    assert "mandate" not in _in_force(tmp_path)
+    before = datetime.now(timezone.utc)
+    assert _load(tmp_path, "first") == 0
+    assert _in_force(tmp_path)["mandate"] == ["KP"]
+    with session_scope(make_engine(tmp_path / "store.db")) as session:
+        rows = [r for r in session.exec(select(Policy)).all() if r.rule["id"] == "mandate"]
+        assert not [r for r in rows if r.is_effective(before)]
+    # It is first's again.
+    _pack_dir(tmp_path, "second", {"mandate": "XX"})
+    assert _load(tmp_path, "second") == 1
 
 
 def test_a_closed_rule_leaves_its_name_free(tmp_path):

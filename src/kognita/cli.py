@@ -38,6 +38,7 @@ from kognita.evidence import (
     export_chain,
     verify_chain,
 )
+from kognita.models import EvidenceEvent
 from kognita.revocation import DIMENSIONS, RevocationError, reinstate, revoke
 from kognita.exceptions import ConfigError
 from kognita.gateway import ClientConfiguration, Gateway
@@ -73,6 +74,8 @@ from kognita.policy import (
     read_policy_set,
     render_change,
     render_explanation,
+    rule_hashes,
+    rule_owners,
     run_scenarios,
     source_hash,
     validate,
@@ -464,17 +467,27 @@ def _load_named_pack(args: argparse.Namespace) -> Any:
             pack.policies,
             source=pack.policy_dir,
             close_absent=False,
-            pack=pack.name,
+            pack=pack,
             source_hash_value=digest,
         )
     except _RulesTaken as exc:
-        _record_refused_load(args.db, pack, digest, exc.taken)
         for rule_id, owner in sorted(exc.taken.items()):
             held = f"belongs to pack {owner!r}" if owner else "was not loaded from a pack"
             print(
                 f"{pack.name} not loaded: rule {rule_id!r} is in force or scheduled and {held}",
                 file=sys.stderr,
             )
+        print(
+            "to accept this pack's version of a rule, load that rule's file with "
+            "'kognita policy load' first; the rule then belongs to you, not to a pack",
+            file=sys.stderr,
+        )
+        # The refusal stands whether or not it can be recorded: an unsigned
+        # writer cannot append to a signed chain.
+        try:
+            _record_refused_load(args.db, pack, digest, exc.taken)
+        except ValueError as error:
+            print(f"the refusal was not recorded: {error}", file=sys.stderr)
         return 1
     except PolicyLanguageError as exc:
         return _policy_error(exc)
@@ -490,23 +503,37 @@ class _RulesTaken(Exception):
 
 
 def _record_refused_load(db: str, pack: Any, digest: str, taken: dict[str, str]) -> None:
+    """Append the refusal, unless it repeats the last event for this pack."""
+    from sqlmodel import desc, select
+
     engine = make_engine(db)
+    correlation_id = f"pack-load:{pack.name}"
+    payload = {
+        "action": "PACK_LOAD_REFUSED",
+        "pack": pack.name,
+        "version": pack.version,
+        "origin": pack.origin,
+        "reason": "rule-owner",
+        "rules": dict(sorted(taken.items())),
+        "source_hash": digest,
+    }
     with session_scope(engine) as session:
         _begin_write(session)
+        last = session.exec(
+            select(EvidenceEvent)
+            .where(EvidenceEvent.correlation_id == correlation_id)
+            .order_by(desc(EvidenceEvent.sequence))  # type: ignore[arg-type]
+            .limit(1)
+        ).first()
+        if last is not None and last.payload == payload:
+            return
         EvidenceWriter(engine).emit(
             session,
-            correlation_id=f"pack-load:{pack.name}",
+            correlation_id=correlation_id,
             event_type=EventType.POLICY_CHANGE,
             actor_type=ActorType.SYSTEM,
             actor_id="kognita packs load",
-            payload={
-                "action": "PACK_LOAD_REFUSED",
-                "pack": pack.name,
-                "version": pack.version,
-                "reason": "rule-owner",
-                "rules": dict(sorted(taken.items())),
-                "source_hash": digest,
-            },
+            payload=payload,
         )
 
 
@@ -1069,14 +1096,16 @@ def _compile_policy(
     *,
     source: Path,
     close_absent: bool,
-    pack: str | None = None,
+    pack: Any = None,
     source_hash_value: str | None = None,
 ) -> int:
     """Compile rows and, when any stored row changes, append POLICY_CHANGE.
 
     The event is written in the same transaction as the rows. A load that
-    writes nothing appends nothing. A pack load names the pack and the rules it
-    owns, and uses the hash of the files that were compiled.
+    writes nothing appends nothing, unless the operator loads a rule a pack
+    owns: that takes the rule over, even when it is the same rule. A pack load
+    names the pack and the hash of each rule row it owns, and uses the hash of
+    the files that were compiled.
 
     A pack that names another owner's rule raises before any row is written.
     Rules an earlier version of the pack loaded, and this one drops, stay in
@@ -1090,15 +1119,17 @@ def _compile_policy(
     with session_scope(engine) as session:
         _begin_write(session)
         if pack:
-            claim = claim_rules(session, policies, pack, at=moment)
+            claim = claim_rules(session, policies, pack.name, at=moment)
             if claim.taken:
                 raise _RulesTaken(claim.taken)
+        owners = {} if pack else rule_owners(session, at=moment)
+        released = sorted(rule.id for rule in policies.rules if rule.id in owners)
         before = policies_from_session(session, at=moment)
         written = compile_rules(session, policies, at=moment, close_absent=close_absent)
         after = policies_from_session(session, at=moment)
         added, modified, removed = _changed_ids(before, after)
         # A pack's scheduled rule changes no rule in force, but it has an owner.
-        if added or modified or removed or (claim and written):
+        if added or modified or removed or released or (claim and written):
             payload: dict[str, Any] = {
                 "action": "LOAD",
                 "added": added,
@@ -1106,21 +1137,25 @@ def _compile_policy(
                 "removed": removed,
                 "source_hash": digest,
             }
+            if released:
+                payload["released"] = released
             if claim:
-                payload["pack"] = pack
-                payload["rules"] = list(claim.owned)
+                payload["pack"] = pack.name
+                payload["version"] = pack.version
+                payload["origin"] = pack.origin
+                payload["rules"] = rule_hashes(session, claim.owned, at=moment)
                 if claim.dropped:
                     payload["dropped"] = list(claim.dropped)
             EvidenceWriter(engine).emit(
                 session,
-                correlation_id="policy-load" if not pack else f"pack-load:{pack}",
+                correlation_id="policy-load" if not pack else f"pack-load:{pack.name}",
                 event_type=EventType.POLICY_CHANGE,
                 actor_type=ActorType.SYSTEM,
                 actor_id="kognita policy load" if not pack else "kognita packs load",
                 payload=payload,
             )
     for rule_id in claim.dropped if claim else ():
-        print(f"still in force or scheduled, no longer in {pack}: {rule_id}", file=sys.stderr)
+        print(f"still in force or scheduled, no longer in {pack.name}: {rule_id}", file=sys.stderr)
     return written
 
 
