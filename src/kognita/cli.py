@@ -59,6 +59,7 @@ from kognita.packs.catalog import (
 )
 from kognita.packs.update import pinned_names
 from kognita.policy import (
+    Finding,
     PolicyLanguageError,
     apply_change,
     blocking_findings,
@@ -1146,14 +1147,23 @@ def _compile_policy(
                 payload["rules"] = rule_hashes(session, claim.owned, at=moment)
                 if claim.dropped:
                     payload["dropped"] = list(claim.dropped)
-            EvidenceWriter(engine).emit(
-                session,
-                correlation_id="policy-load" if not pack else f"pack-load:{pack.name}",
-                event_type=EventType.POLICY_CHANGE,
-                actor_type=ActorType.SYSTEM,
-                actor_id="kognita policy load" if not pack else "kognita packs load",
-                payload=payload,
-            )
+            try:
+                EvidenceWriter(engine).emit(
+                    session,
+                    correlation_id="policy-load" if not pack else f"pack-load:{pack.name}",
+                    event_type=EventType.POLICY_CHANGE,
+                    actor_type=ActorType.SYSTEM,
+                    actor_id="kognita policy load" if not pack else "kognita packs load",
+                    payload=payload,
+                )
+            except ValueError as exc:
+                # An unsigned writer cannot append to a signed chain. A change
+                # that cannot be recorded is not made.
+                raise PolicyLanguageError(
+                    [Finding("evidence", f"not compiled, because the load could not be recorded: {exc}")]
+                ) from exc
+    for rule_id in released:
+        print(f"now yours, no longer owned by pack {owners[rule_id]}: {rule_id}")
     for rule_id in claim.dropped if claim else ():
         print(f"still in force or scheduled, no longer in {pack.name}: {rule_id}", file=sys.stderr)
     return written

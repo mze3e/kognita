@@ -544,11 +544,16 @@ def supersede_policy(
     if end is not None and end <= at:
         raise PolicyEditError("policy is already closed")
     policy.effective_to = at
+    successor_rule = _copy_rule(policy.rule if rule is None else rule)
+    if "id" in policy.rule:
+        # Without its id the successor is a different rule, and the next load
+        # of the old one would put it back beside this.
+        successor_rule.setdefault("id", policy.rule["id"])
     successor = Policy(
         regime=policy.regime,
         rule_type=policy.rule_type,
         applies_to=policy.applies_to,
-        rule=_copy_rule(policy.rule if rule is None else rule),
+        rule=successor_rule,
         citation=policy.citation if citation is None else citation,
         effective_from=at,
     )

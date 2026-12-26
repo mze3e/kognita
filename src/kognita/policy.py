@@ -2517,7 +2517,8 @@ def rule_owners(session: Session, *, at: datetime) -> dict[str, str]:
                 ]
             )
         if body.get("action") == "SUPERSEDE":
-            successor = session.get(Policy, body.get("successor_id"))
+            number = body.get("successor_id")
+            successor = session.get(Policy, number) if isinstance(number, int) else None
             ident = _row_rule_id(successor) if successor is not None else None
             if ident is not None:
                 recorded.pop(ident, None)

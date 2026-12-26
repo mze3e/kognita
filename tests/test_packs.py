@@ -923,6 +923,49 @@ def test_a_superseded_rule_is_not_replaced_by_its_pack(tmp_path, monkeypatch, re
     assert _in_force(tmp_path) == {"mandate": ["KP", "IR"]}
 
 
+def test_a_superseding_rule_without_an_id_is_still_the_same_rule(tmp_path):
+    _pack_dir(tmp_path, "first", {"mandate": "XX"})
+    assert _load(tmp_path, "first") == 0
+    with session_scope(make_engine(tmp_path / "store.db")) as session:
+        row = session.exec(select(Policy)).one()
+        supersede_policy(session, row, at=datetime.now(timezone.utc),
+                         rule={"deny": {"actor_location": ["KP"]}, "on_violation": "fail"})
+    assert _load(tmp_path, "first") == 1
+    assert _in_force(tmp_path) == {"mandate": ["KP"]}
+
+
+def test_a_load_that_cannot_be_recorded_changes_nothing(tmp_path, capsys, monkeypatch):
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    _pack_dir(tmp_path, "operator", {"mandate": "XX"})
+
+    def refuse(self, *args, **kwargs):
+        raise ValueError("T1: unsigned write would break a signed chain")
+
+    monkeypatch.setattr(EvidenceWriter, "emit", refuse)
+    path = tmp_path / "user" / "operator" / "policy" / "mandate.yaml"
+    capsys.readouterr()
+    assert main(["policy", "load", str(path), "--db", str(tmp_path / "store.db")]) == 1
+    assert "could not be recorded: T1" in capsys.readouterr().err
+    assert _in_force(tmp_path) == {"mandate": ["KP"]}
+
+
+def test_a_legacy_owner_ends_when_its_rule_was_removed(tmp_path, monkeypatch):
+    """A rule removed and later written without an event is the operator's."""
+    from kognita.policy import read_policy_set
+
+    monkeypatch.setattr("kognita.cli.rule_hashes", lambda *a, **k: None)
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    _pack_dir(tmp_path, "operator", {"other": "IR"})
+    policy = tmp_path / "user" / "operator" / "policy"
+    assert main(["policy", "load", str(policy), "--db", str(tmp_path / "store.db")]) == 0
+    _pack_dir(tmp_path, "direct", {"mandate": "SY"})
+    with session_scope(make_engine(tmp_path / "store.db")) as session:
+        compile_rules(session, read_policy_set(tmp_path / "user" / "direct" / "policy"))
+    assert _load(tmp_path, "first") == 1
+
+
 def test_an_operator_load_of_the_same_rule_takes_it_over(tmp_path):
     """The way out when two packs share a rule: both may then load the same copy."""
     _pack_dir(tmp_path, "first", {"mandate": "KP"})
