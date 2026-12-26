@@ -1169,3 +1169,56 @@ def test_an_edited_row_is_still_refused_when_superseded(tmp_path):
             row = session.exec(select(Policy)).one()
             row.citation = "changed"
             supersede_policy(session, row, at=datetime.now(timezone.utc))
+
+
+def test_a_row_read_in_another_session_can_be_superseded(tmp_path):
+    from sqlmodel import Session
+
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    engine = make_engine(tmp_path / "store.db")
+    with Session(engine) as reader:
+        row = reader.exec(select(Policy)).one()
+    with session_scope(engine) as writer:
+        supersede_policy(writer, row, at=datetime.now(timezone.utc),
+                         rule={**row.rule, "deny": {"actor_location": ["IR"]}})
+    assert _in_force(tmp_path) == {"mandate": ["IR"]}
+
+
+def test_two_supersedes_at_once_leave_one_version_in_force(tmp_path, monkeypatch):
+    """Both hold a copy of the live row. Without the lock, both would replace it."""
+    from threading import Barrier, BrokenBarrierError, Thread
+
+    from sqlmodel import Session
+
+    _pack_dir(tmp_path, "first", {"mandate": "KP"})
+    assert _load(tmp_path, "first") == 0
+    engine = make_engine(tmp_path / "store.db")
+    reread, meet, results = Session.refresh, Barrier(2), []
+
+    def refresh_then_wait(self, instance, *args, **kwargs):
+        reread(self, instance, *args, **kwargs)
+        try:
+            meet.wait(1)  # times out when the other call is held at the lock
+        except BrokenBarrierError:
+            pass
+
+    def replace(location):
+        with Session(engine) as session:
+            row = session.exec(select(Policy)).one()
+            try:
+                supersede_policy(session, row, at=datetime.now(timezone.utc),
+                                 rule={**row.rule, "deny": {"actor_location": [location]}})
+                session.commit()
+                results.append("replaced")
+            except PolicyEditError:
+                results.append("refused")
+
+    monkeypatch.setattr(Session, "refresh", refresh_then_wait)
+    threads = [Thread(target=replace, args=(location,)) for location in ("IR", "SY")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    assert sorted(results) == ["refused", "replaced"]
+    assert len(_in_force(tmp_path)["mandate"]) == 1

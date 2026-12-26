@@ -537,6 +537,7 @@ def supersede_policy(
     # The caller's copy may be out of date. Lock the row, then read it again, so
     # a row another writer has closed is refused. The flush comes first: it
     # refuses an edit the caller made to the copy, which the re-read would drop.
+    session.add(policy)
     session.flush()
     table = Policy.__table__
     session.connection().execute(
