@@ -531,6 +531,9 @@ def supersede_policy(
 
     The closed row keeps the rule that already ran. The successor is a new
     row starting at ``at``. An in-place edit of the closed row is refused.
+
+    Do not lock the policy row before calling. On PostgreSQL this takes the
+    lock a policy load holds first, so a row already locked can deadlock.
     """
     if sa_inspect(policy).transient:
         # Attaching it would insert the row before the checks below.
@@ -544,12 +547,15 @@ def supersede_policy(
     # refuses an edit the caller made to the copy, which the re-read would drop.
     session.add(policy)
     session.flush()
+    table = Policy.__table__
     # A change inside the rule is not seen as an edit by the flush.
-    if policy.content_hash and policy_content_hash(policy) != policy.content_hash:
+    stored = session.connection().execute(
+        select(table.c.rule).where(table.c.id == policy.id)
+    ).scalar_one_or_none()
+    if stored is not None and canonical_json(policy.rule) != canonical_json(stored):
         raise PolicyEditError(
             "in-place edit of an effective policy; changes must be new effective-dated rows"
         )
-    table = Policy.__table__
     session.connection().execute(
         table.update().where(table.c.id == policy.id).values(effective_to=table.c.effective_to)
     )

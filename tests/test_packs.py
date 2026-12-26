@@ -1254,3 +1254,20 @@ def test_a_nested_edit_is_refused_when_superseded(tmp_path):
             row.rule["deny"]["actor_location"] = ["IR"]
             supersede_policy(session, row, at=datetime.now(timezone.utc))
     assert _in_force(tmp_path) == {"mandate": ["KP"]}
+
+
+def test_a_scheduled_row_with_a_non_utc_start_can_be_superseded(tmp_path):
+    """Reading it again changes the offset, which is not an edit."""
+    from datetime import timedelta
+
+    engine = make_engine(tmp_path / "store.db")
+    create_all(engine)
+    start = datetime(2999, 1, 1, tzinfo=timezone(timedelta(hours=8)))
+    with session_scope(engine) as session:
+        session.add(Policy(regime="R", rule_type="ATTRIBUTE_DENYLIST", applies_to="*", citation="c",
+                           rule={"id": "m"}, effective_from=start))
+    with session_scope(engine) as session:
+        row = session.exec(select(Policy)).one()
+        supersede_policy(session, row, at=datetime(2999, 6, 1, tzinfo=timezone.utc))
+    with session_scope(engine) as session:
+        assert len(session.exec(select(Policy)).all()) == 2
