@@ -964,6 +964,8 @@ The proposed [Agent Execution Interoperability and Assurance](docs/ROADMAP.md#ag
 
 Planned [regulatory evidence extensions](docs/ROADMAP.md#regulatory-evidence-extensions-planned) cover the ESMA 2027 investment-services supervisory exercise, EU synthetic-content marking assurance and Australian automated-decision privacy disclosure evidence. These are scoped mappings and external attestations, not universal runtime mandates.
 
+The future 1.0 roadmap proposes an RBI-RAAI evidence profile for India's voluntary 10 December 2026 financial-sector AI guidance, reusing existing controls and external evidence boundaries rather than adding default runtime restrictions. It also proposes [customer recourse acceptance cases](docs/ontology/pwm/examples/ai-recourse-acceptance.md) using existing PWM complaint records and independently verified case disposition.
+
 The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md). How it maps to bank control frameworks for agentic AI is in [docs/control-frameworks.md](docs/control-frameworks.md), which consolidates a 40-domain bank-grade framework and a 70-control wealth management framework, plus the EVOLVE framework's learning loop, institutional memory, and a verified post-October-2026 regulatory/supervisory delta covering FSB, HKMA, FCA, SEC, OCC, ICO, MAS and relevant cyber/technology-transfer developments.
 
 The design rule behind all of it: **never rely on the LLM to enforce a control that can be enforced outside the LLM.**
