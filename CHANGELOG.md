@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- Working and relationship memory: `MemoryRecord`, `MemoryScope`, `write_memory`, `propose_memory` and `verify_memory`. Kognita governs access to knowledge and does not store it. Institutional standards stay, with `Standard`, `propose_standard`, `approve_standard` and `current_standard`. Evidence chains that hold earlier memory events still verify. A standard is still refused when it contains a client id or the text of a client claim; it is no longer compared with stored memory.
+- Working and relationship memory: `MemoryRecord`, `MemoryScope`, `write_memory`, `propose_memory` and `verify_memory`. Kognita governs access to knowledge and does not store it. Institutional standards stay, with `Standard`, `propose_standard`, `approve_standard` and `current_standard`. Evidence chains that hold earlier memory events still verify. A standard is still refused when it contains the id of a client with an interaction or a claim, or the text of a client claim. In a database that still holds client memory from an earlier version, its client ids and text are refused too. PWM keeps its memory scope codes, which cite an earlier Kognita release; they are no longer compared with Kognita's source.
 
 ### Changed
 

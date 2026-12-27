@@ -268,11 +268,11 @@ The outcome and recorder parts shipped in v0.4.1. Autonomy gates shipped in v0.5
 
 **Autonomy earns its expansion (0.5, shipped).** Raising an agent's autonomy level requires thresholds on those metrics. The evidence is necessary, not sufficient: the accountable owner still approves. If three consecutive observation windows breach the lower thresholds or show sustained decline, the agent's effective level steps down one step.
 
-**Institutional memory.** A pattern in RM corrections or outcomes becomes a proposed change. The Knowledge Lead approves it as a new dated version. Learning is versioned, never edited in place. Memory writes record the institutional standard that is in force. Model and tool events record the use-case `standard_version` instead. See [Claims](#claims).
+**Institutional memory.** A pattern in RM corrections or outcomes becomes a proposed change. The Knowledge Lead approves it as a new dated version. Learning is versioned, never edited in place. Approving a standard records its version. Model and tool events record the use-case `standard_version` instead. See [Claims](#claims).
 
 ## Claims
 
-The blocks below write `claims.db`, `facts.db` and `memory.db` in the current
+The blocks below write `claims.db`, `facts.db` and `standards.db` in the current
 directory. Delete a file before running its block again.
 
 `kognita.claims` provides `Claim`, `ClaimType`, `ValidatorStatus` and the
@@ -733,7 +733,8 @@ deployment hash. The manifest's memory behavior records the standard id and
 version. Prompt text is left as it was. `current_standard` returns the single
 in-force version. A future, superseded or expired standard is refused.
 
-Client ids and the text of client claims are refused in a standard. Content
+The id of a client with an interaction or a claim, and the text of client
+claims, are refused in a standard. Content
 stays in the retention store. The evidence chain stores the hash.
 
 ```python
@@ -902,7 +903,7 @@ The 0.6 controls are in this tree. These limits are part of how they work:
 - **Material text is not turned into a claim for you.** A tier 2 or high-materiality gateway response, and a client communication at house view or above, is released only when that exact text was already recorded and released for the audience. Degraded gateway mode cannot read the store, so it refuses that prose with `C1-UNKNOWN`.
 - **Freshness applies to fact-shaped values.** Retrieval items of kind `FACT`, and tool or gateway values that carry a fact contract, go through `admit_fact`. Other text is not freshness-gated.
 - **A claim cites one definition.** `definition_ref` is one term and one version. Text that uses two governed terms cannot cite both, so release is denied.
-- **Two standard versions.** Memory writes record the institutional standard in force. Gateway `MODEL_CALL` events and governed tool outputs record the `standard_version` on the in-force use-case record, or the use-case version when that field is absent. Approving a standard does not by itself rewrite the use-case record. A caller-supplied version is not copied onto the event.
+- **Two standard versions.** Approving an institutional standard records its version. Gateway `MODEL_CALL` events and governed tool outputs record the `standard_version` on the in-force use-case record, or the use-case version when that field is absent. Approving a standard does not by itself rewrite the use-case record. A caller-supplied version is not copied onto the event.
 - **A tier 1 use case can permit a shared model.** `permit_same_model` set to true allows a verifier on the producer's model, version, or provider at tier 1 only. The verifier still cannot check its own claims. Tier 2 and above ignore the permit.
 - **Fairness is a report, not a monitored metric.** Disparities are flagged to the risk owner. `--register-metric` does not create a metric. The 0.5 monitored metrics remain decision quality and reliability.
 
@@ -928,7 +929,7 @@ The test every release is measured against:
 
 **0.5 "Agents, Authority and Fleets" is released as an alpha** in v0.5.1: authenticated agent identity and workload credentials, delegated authority with dual checks, autonomy levels with evidence-gated promotion and step-down, blast-radius limits, taint isolation, anomaly containment, agent delegation and fleet controls, reversibility, and a threat model. The 0.5 definition-of-done items are complete; v0.5.1 strengthens these controls. See Known limitations for remaining gaps.
 
-The 0.6 claims controls ship in v0.6.0: typed claims, freshness, approved sources, calculation provenance, verification, memory, learning exports, sensitive attributes, evaluation, and reasoning traces. See [Claims](#claims) and the [0.6 checklist](docs/ROADMAP.md).
+The 0.6 claims controls ship in v0.6.0: typed claims, freshness, approved sources, calculation provenance, verification, institutional standards, learning exports, sensitive attributes, evaluation, and reasoning traces. See [Claims](#claims) and the [0.6 checklist](docs/ROADMAP.md).
 
 The 0.7 trust and resilience controls ship in v0.7.0. See [Trust and resilience](#trust-and-resilience-07) and the [0.7 checklist](docs/ROADMAP.md).
 

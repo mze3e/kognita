@@ -125,7 +125,7 @@ ROBOT_JAR=/path/to/robot.jar python3 -m pytest tests/test_axioms.py   # HermiT o
 
 The tests that guard against drift:
 
-- `tests/test_kognita_vocabulary.py`: every Kognita vocabulary enum (outcomes, event types, claim types, validator statuses, memory scopes, drill kinds, record classes, action verbs, conformance profiles and more) equals its PWM code list, value for value, and every concept has a notation. A new Kognita value fails here until PWM follows.
+- `tests/test_kognita_vocabulary.py`: every Kognita vocabulary enum (outcomes, event types, claim types, validator statuses, drill kinds, record classes, action verbs, conformance profiles and more) equals its PWM code list, value for value, and every concept has a notation. A new Kognita value fails here until PWM follows.
 - `tests/test_example_coverage.py`: every class and property appears in the positive example, or is on a short, reasoned allow-list.
 - `tests/test_axioms.py`: the example satisfies the functional and disjointness axioms.
 - `tests/test_queries.py`, `tests/test_profiles.py`, `tests/test_jurisdiction_profiles.py`: the published queries answer the example interaction; the inventory and code-list profiles work; every jurisdictional investor category is in exactly one profile.

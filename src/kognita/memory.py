@@ -227,6 +227,21 @@ def _client_pairs(session: Session) -> list[tuple[str, str]]:
         raise ValueError("MEMORY_STANDARD") from None
     for claim in claims:
         pairs.append((claim.client_id, claim.claim))
+    # A database from before 1.0 may still hold client memory. Text that was
+    # purged or damaged cannot be compared, and does not stop new standards.
+    old = [proposal.change.get("body") for proposal in session.exec(select(Proposal).where(Proposal.kind == "relationship_memory"))
+           if isinstance(proposal.change, dict)]
+    for event in _events(session):
+        payload = event.payload or {}
+        if payload.get("allowed") is True and payload.get("scope") != _SCOPE:
+            old.append({"client_id": payload.get("client_id"), "content": ""})  # Outlives the text.
+            try:
+                old.append(_read(session, payload.get("content_hash"), "MEMORY_INVALID"))
+            except ValueError:
+                continue
+    for body in old:
+        if isinstance(body, dict) and isinstance(body.get("client_id"), str) and isinstance(body.get("content"), str):
+            pairs.append((body["client_id"], body["content"]))
     return pairs
 
 

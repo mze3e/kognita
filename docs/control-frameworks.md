@@ -96,7 +96,7 @@ The frameworks use labels that clash with Kognita's own:
 | Governance | Who owns the AI and remains accountable? | Use-case register, owner roles including Knowledge Lead (0.4), risk appetite (0.4) |
 | Risk classification | How consequential is this use case? | Multi-axis classification (0.4); outcome metrics and primary metric (0.4) |
 | Identity and authority | Who is the agent and what may it do? | Agent identity, delegated authority, autonomy with evidence gates (0.5) |
-| Data and privacy | What may it access and retain? | Entitlement filtering (core); minimization, lanes (0.5); governed memory including institutional memory (0.6) |
+| Data and privacy | What may it access and retain? | Entitlement filtering (core); minimization, lanes (0.5); institutional standards without client data (0.6) |
 | Model and agent assurance | Does it behave correctly and reliably? | Evaluation gate (0.5, 0.6); drift tracking per agent/model/prompt (0.5); adversarial suite (0.5) |
 | Client and conduct | Could it affect advice, suitability or communications? | Origination, communication levels, suitability (0.4); claims (0.6) |
 | Human control | Where can humans understand, intervene and override? | RM review with outcome metrics (0.4); intervention controls (0.4); Knowledge Lead oversight (0.4) |

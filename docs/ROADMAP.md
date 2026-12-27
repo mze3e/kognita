@@ -830,7 +830,7 @@ Reasoning transparency is necessary but not sufficient: a model's stated reasoni
 
 ### Definition of Done
 
-Each line was checked against the code and tests in this tree. All seventeen stay ticked.
+Each line was checked against the code and tests in this tree. One was reopened when client memory left Kognita; the others stay ticked.
 
 - [x] Claim provenance envelope on every material claim, reconstructable. A tier 2 or high-materiality gateway response, and a communication at house view or above, is refused with `C1-UNKNOWN` unless that text was recorded and released for the audience. `reconstruct` lists a released RM claim. Evidence: `kognita.claims` / `tests/test_claims.py::test_release`, `tests/test_dod_release.py::test_gateway_refuses_material_text_until_a_claim_is_released`, `tests/test_dod_release.py::test_communication_refuses_a_house_view_without_a_released_claim`.
 - [x] Stale data refreshed, suppressed or flagged per policy; never silently used. Fact-shaped retrieval items and tool results call `admit_fact`. The use case `stale_action` defaults to `SUPPRESS`. Evidence: `kognita.facts` / `tests/test_facts.py::test_fresh_and_stale_defaults`, `tests/test_dod_release.py::test_tool_and_retrieval_do_not_use_stale_facts`, `tests/test_dod_release.py::test_stale_fact_refresh_and_warning_are_explicit`.

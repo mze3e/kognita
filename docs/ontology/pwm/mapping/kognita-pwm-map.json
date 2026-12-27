@@ -727,24 +727,6 @@
    "value": "FAIL_CLOSED"
   },
   {
-   "concept": "https://ahmedmuzammil.com/ontology/pwm#MemoryInstitutional",
-   "kognita": "MemoryScope",
-   "scheme": "https://ahmedmuzammil.com/ontology/pwm#MemoryScopeScheme",
-   "value": "INSTITUTIONAL"
-  },
-  {
-   "concept": "https://ahmedmuzammil.com/ontology/pwm#MemoryRelationship",
-   "kognita": "MemoryScope",
-   "scheme": "https://ahmedmuzammil.com/ontology/pwm#MemoryScopeScheme",
-   "value": "RELATIONSHIP"
-  },
-  {
-   "concept": "https://ahmedmuzammil.com/ontology/pwm#MemoryWorking",
-   "kognita": "MemoryScope",
-   "scheme": "https://ahmedmuzammil.com/ontology/pwm#MemoryScopeScheme",
-   "value": "WORKING"
-  },
-  {
    "concept": "https://ahmedmuzammil.com/ontology/pwm#OutcomeAllow",
    "kognita": "Outcome",
    "scheme": "https://ahmedmuzammil.com/ontology/pwm#DecisionOutcomeScheme",

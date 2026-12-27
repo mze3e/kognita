@@ -7,10 +7,11 @@ from sqlmodel import select
 
 import kognita
 from kognita.autonomy import _checks
+from kognita.approvals import _propose
 from kognita.claims import Claim, ClaimType, record_claim
 from kognita.envelope import Envelope
 from kognita.evidence import verify_chain
-from kognita.models import EvidenceEvent, Interaction, InteractionLink, Proposal, RetainedContent, RunRecord, UseCase
+from kognita.models import EvidenceEvent, Interaction, Proposal, RetainedContent, UseCase
 from kognita.registry import _deployment_hash, approve_deployment, register
 from kognita.vocabulary import ActorType, CheckResult, EventType
 from kognita.memory import (
@@ -40,9 +41,6 @@ def ready(session, evidence):
     ))
     session.add(Interaction(id="i1", client_id=CLIENT, use_case="advice"))
     session.add(Interaction(id="i2", client_id=OTHER, use_case="advice"))
-    session.add(RunRecord(id="run-1", control_state="live", started_at=NOW, wall_clock_seconds=3600))
-    session.flush()
-    session.add(InteractionLink(interaction_id="i1", run_id="run-1", correlation_id="i1"))
     session.flush()
     agent = register(session, name="advisor", owner_exec="owner")
     agent.purpose = "Prepare advice"
@@ -62,10 +60,6 @@ def ready(session, evidence):
 
 def _writes(session):
     return [row for row in session.exec(select(EvidenceEvent).where(EvidenceEvent.event_type == EventType.MEMORY_WRITE)) if row.payload.get("allowed") is True]
-
-
-def _stored(session):
-    return " ".join(row.body for row in session.exec(select(RetainedContent)))
 
 
 def test_names_are_exported():
@@ -97,13 +91,34 @@ def test_proposal_tamper_and_wrong_kind_do_not_apply(ready, evidence):
     proposal.change = {**proposal.change, "body": {**proposal.change["body"], "content": "rewritten after review"}}
     session.add(proposal)
     session.flush()
-    other = Proposal(kind="policy", before_snapshot={}, change=proposal.change, rationale="r", subject_type="standard", subject_id="house-view", proposer_id="agent-1")
-    session.add(other)
-    session.flush()
+    sound = propose_standard(session, _standard(), evidence=evidence, correlation_id="std", proposer_id="agent-1", usecase_id="advice", agent_name="advisor", now=NOW)
+    other = _propose(session, Proposal(
+        kind="relationship_memory", before_snapshot=sound.before_snapshot, change=sound.change, rationale=sound.rationale,
+        subject_type=sound.subject_type, subject_id=sound.subject_id, proposer_id="agent-1",
+    ), evidence=evidence, correlation_id="std")
     for wrong in (proposal, other):
         with pytest.raises(ValueError, match="MEMORY_BINDING"):
             approve_standard(session, wrong, evidence=evidence, correlation_id="std", approver_id="knowledge-lead", actor_type=ActorType.HUMAN, now=NOW)
     assert _writes(session) == []
+
+
+def test_client_memory_from_before_cannot_enter_a_standard(ready, evidence):
+    session = ready
+    from kognita.retention import RetentionStore
+    kept = RetentionStore().retain_value(session, {"client_id": "memonly-77", "content": "The family is divorcing quietly"}, kind="memory", correlation_id="i1")
+    for client, digest in (("memonly-77", kept), ("purged-88", "sha256:purged")):
+        evidence.emit(session, correlation_id="i1", event_type=EventType.MEMORY_WRITE, actor_type=ActorType.SYSTEM, actor_id="memory", payload={
+            "allowed": True, "action": "write", "scope": "RELATIONSHIP", "client_id": client, "content_hash": digest, "standard_version": "",
+        })
+    _propose(session, Proposal(
+        kind="relationship_memory", before_snapshot={"body": None}, change={"body": {"client_id": CLIENT, "content": "May sell the yacht this year"}},
+        rationale="r", subject_type="client", subject_id=CLIENT, proposer_id="agent-1",
+    ), evidence=evidence, correlation_id="i1")
+    propose = lambda content: propose_standard(session, _standard(content=content), evidence=evidence, correlation_id="std", proposer_id="agent-1", usecase_id="advice", agent_name="advisor", now=NOW)
+    for content in ("Note: the family is divorcing quietly", "See memonly-77", "See purged-88", "May sell the yacht this year"):
+        with pytest.raises(ValueError, match="MEMORY_CLIENT_CONTENT"):
+            propose(content)
+    propose("Use the current house view")
 
 
 def test_single_client_content_cannot_enter_a_standard(ready, evidence):
