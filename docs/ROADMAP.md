@@ -783,10 +783,8 @@ Before material output reaches an RM, a registered verifier tries to prove it wr
 
 ### 8. Memory Governance
 
-- **Working memory** is temporary context and expires with the run
-- **Relationship memory** is durable client information, governed like any other bank record
-- Writing to relationship memory is a governed action. An inference such as "client may be considering a sale" can be proposed, but becomes a record only after RM verification, through the proposal model (ADR 0007). Hallucinations cannot become institutional facts automatically
-- Memory is typed like claims (verified fact, inferred preference, AI hypothesis), scoped to one client, and carries a retention period, a correction path and an expiry. "The client probably prefers X" cannot accumulate as if it were a fact
+- **Working and relationship memory are not kept in Kognita.** They are knowledge, and a knowledge layer outside Kognita stores them. Kognita had both (`write_memory`, `propose_memory`, `verify_memory`) and removed them before 1.0
+- Writing to such a store through Kognita is a governed action. The rule stays: an inference such as "client may be considering a sale" becomes a record only after a different person verifies it, so hallucinations cannot become facts automatically. Kognita will apply it when it decides on the write; that connection is not built yet
 - **Institutional memory** is what the organization learns across clients: corrected templates, refined instructions, updated quality standards, known exceptions. It is how one RM's correction improves the next RM's output, and it needs the same discipline as client memory:
   - **Learning is proposed, never applied.** A pattern in RM corrections or outcomes (0.4 items 11 and 15) becomes a proposed change to a standard through the proposal model (ADR 0007), carrying the evidence behind it: which interactions, which corrections, which metric moved
   - The use case's **Knowledge Lead** (0.4 item 8) approves or rejects it. An approved change produces a new deployment version (0.5 item 1), so it is versioned, effective-dated and re-approved like any behavior change, never edited in place
@@ -839,7 +837,7 @@ Each line was checked against the code and tests in this tree. All seventeen sta
 - [x] Unlabeled claims blocked from RM and client. Evidence: `kognita.claims.release_claim` / `tests/test_claims.py::test_release`.
 - [x] Authoritative figures without a registered calculation service blocked. Evidence: `kognita.calculations.check_calculation` / `tests/test_calculations.py::test_release_blocks_uncited_figures`.
 - [x] Verification gate required at tier 2 and above, with statuses enforced. Evidence: `kognita.verification` / `tests/test_verification.py::test_tier_gate_denies_release_without_a_real_verifier`, `tests/test_verification.py::test_recorded_status_limits_audience`.
-- [x] AI inferences cannot reach relationship memory without RM verification. Evidence: `kognita.memory` / `tests/test_memory.py::test_direct_inference_write_is_denied`, `tests/test_memory.py::test_relationship_inference_requires_rm_verification`.
+- [ ] AI inferences cannot reach relationship memory without RM verification. Reopened: Kognita no longer stores that memory, so this must hold in its decision on a write to the store outside it.
 - [x] Special-category inferences blocked unless permitted. Evidence: `kognita.sensitive.check_sensitive` / `tests/test_sensitive.py::test_categories_and_default_denial`, `tests/test_sensitive.py::test_communication_has_sensitive_gate_without_policy_opt_in`.
 - [x] Activation blocked without evaluation results above threshold. Evidence: `kognita.evaluation.check_activation` / `tests/test_evaluation.py::test_missing_results_and_thresholds_deny`, `tests/test_evaluation.py::test_cli_record_deploy_and_report`.
 - [x] A regulated claim citing only model knowledge is blocked. Evidence: `kognita.sources.check_grounding` / `tests/test_sources.py::test_release`.

@@ -719,19 +719,11 @@ rule, findings = parse_rule({
 assert rule is None and "reasoning trace" in findings[0].message
 ```
 
-## Memory governance
+## Institutional standards
 
-`MemoryScope` is `WORKING`, `RELATIONSHIP` or `INSTITUTIONAL`. A `MemoryRecord`
-names one client and a closed type: `verified fact`, `inferred preference` or
-`AI hypothesis`. It carries a retention period, an expiry and a correction path.
-
-Working memory is written with `write_memory` for a live run linked to that
-one client. It stops being writable when the run is recovered, revoked or past
-its wall clock, and an expiry later than the run is refused. Relationship
-inferences cannot be written directly. `propose_memory` holds the diff.
-`verify_memory` turns it into a record only when a different human verifies
-the same client. A verified fact may be written directly. A second client id,
-or another client's content, is refused.
+Kognita keeps no working memory and no memory about clients. A knowledge layer
+outside Kognita stores those. Kognita keeps the standards an organization
+learns, because an approved standard is a governance record.
 
 Institutional learning uses `propose_standard` and `approve_standard`. The
 proposal carries evidence references. Only the in-force use case's Knowledge
@@ -741,49 +733,31 @@ deployment hash. The manifest's memory behavior records the standard id and
 version. Prompt text is left as it was. `current_standard` returns the single
 in-force version. A future, superseded or expired standard is refused.
 
-Client ids and client content are refused in a standard, including text copied
-from a proposal that is not yet a record. Where a use case has an approved
-standard, memory outputs record `standard_version` for the version actually in
-force. Citing a superseded or not-yet-effective version is refused. Content
+Client ids and the text of client claims are refused in a standard. Content
 stays in the retention store. The evidence chain stores the hash.
 
-An inference cannot be written straight into relationship memory. With no
-institutional standard in force, a verified fact still records
-`standard_version` as an empty string. That field is the memory catalog, not
-the use-case record.
-
 ```python
-from datetime import datetime, timedelta, timezone
-from sqlmodel import Session, select
+from datetime import datetime, timezone
+from sqlmodel import Session
 
-from kognita import MemoryRecord, MemoryScope, write_memory
+from kognita import Standard, current_standard, propose_standard
 from kognita.db import create_all, make_engine
 from kognita.evidence import EvidenceWriter
-from kognita.models import EvidenceEvent
-from kognita.vocabulary import EventType
 
 when = datetime(2026, 10, 1, tzinfo=timezone.utc)
-engine = make_engine("memory.db")
+engine = make_engine("standards.db")
 create_all(engine)
 writer = EvidenceWriter(engine)
 with Session(engine) as session:
+    propose_standard(session, Standard(
+        "house-view", "1", when, None, ("outcome:12",),
+        "Use the current house view", usecase_id="advice",
+    ), evidence=writer, correlation_id="standard", proposer_id="agent-1",
+        usecase_id="advice", agent_name="advisor", now=when)
     try:
-        write_memory(session, MemoryRecord(
-            "client-1", "Client may be considering a sale", "inferred preference",
-            timedelta(days=30), when + timedelta(days=30), "RM desk",
-            MemoryScope.RELATIONSHIP,
-        ), evidence=writer, correlation_id="memory", now=when)
+        current_standard(session, "house-view", usecase_id="advice", now=when)
     except ValueError as exc:
-        assert str(exc) == "MEMORY_DIRECT_WRITE"
-    write_memory(session, MemoryRecord(
-        "client-1", "The client asked for income", "verified fact",
-        timedelta(days=30), when + timedelta(days=30), "RM desk",
-        MemoryScope.RELATIONSHIP,
-    ), evidence=writer, correlation_id="memory", now=when)
-    event = session.exec(select(EvidenceEvent).where(
-        EvidenceEvent.event_type == EventType.MEMORY_WRITE
-    )).all()[-1]
-    assert event.payload["standard_version"] == ""
+        assert str(exc) == "MEMORY_STANDARD"  # Proposed, not approved.
 ```
 
 Gateway `MODEL_CALL` events and governed tool outputs record the
@@ -992,7 +966,7 @@ kognita.sources      approved sources and supersession
 kognita.calculations registered calculation services
 kognita.verification independent claim verification
 kognita.definitions  governed business terms
-kognita.memory       working, relationship and institutional memory
+kognita.memory       institutional standards
 kognita.learning     learning export controls
 kognita.sensitive    special-category and vulnerability gates
 kognita.evaluation   recorded evaluation results and fairness rates

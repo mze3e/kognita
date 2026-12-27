@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Working and relationship memory: `MemoryRecord`, `MemoryScope`, `write_memory`, `propose_memory` and `verify_memory`. Kognita governs access to knowledge and does not store it. Institutional standards stay, with `Standard`, `propose_standard`, `approve_standard` and `current_standard`. Evidence chains that hold earlier memory events still verify. A standard is still refused when it contains a client id or the text of a client claim; it is no longer compared with stored memory.
+
 ### Changed
 
 - The PWM ontology, shapes, examples, profiles and specification are relicensed from CC BY-SA 4.0 to MIT, matching Kognita and FIBO (author decision, 6 Dec 2026). The license IRI in the Turtle headers is now `https://opensource.org/licenses/MIT`, and the ontology header carries a `dcterms:rights` note that versions published before 6 Dec 2026 were released under CC BY-SA 4.0. No version change. The EVOLVE reference record keeps its own CC BY-SA 4.0 license.

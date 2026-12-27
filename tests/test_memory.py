@@ -1,4 +1,4 @@
-"""Memory governance: working expiry, proposal verification, and standards."""
+"""Institutional standards: proposal, Knowledge Lead approval, versions and client content."""
 from datetime import datetime, timedelta, timezone
 import json
 
@@ -7,14 +7,14 @@ from sqlmodel import select
 
 import kognita
 from kognita.autonomy import _checks
+from kognita.claims import Claim, ClaimType, record_claim
 from kognita.envelope import Envelope
 from kognita.evidence import verify_chain
 from kognita.models import EvidenceEvent, Interaction, InteractionLink, Proposal, RetainedContent, RunRecord, UseCase
 from kognita.registry import _deployment_hash, approve_deployment, register
 from kognita.vocabulary import ActorType, CheckResult, EventType
 from kognita.memory import (
-    MemoryRecord, MemoryScope, Standard, approve_standard, current_standard,
-    propose_memory, propose_standard, verify_memory, write_memory,
+    Standard, approve_standard, current_standard, propose_standard,
 )
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
@@ -26,15 +26,6 @@ _DEPLOYMENT = dict(
     system_prompt="prompt", instructions="instructions", tools=[], permissions=[],
     data_sources=[], orchestration="one step", memory_behavior="none",
 )
-
-
-def _record(scope=MemoryScope.RELATIONSHIP, type_="inferred preference", client=CLIENT, content=SENTENCE, run_id="", expiry=None, retention=timedelta(days=30)):
-    if scope is MemoryScope.WORKING and not run_id:
-        run_id = "run-1"
-    return MemoryRecord(
-        client, content, type_, retention, expiry or (NOW + timedelta(hours=1) if scope is MemoryScope.WORKING else NOW + retention),
-        "RM desk corrects the record", scope, run_id,
-    )
 
 
 def _standard(version="1", content="Use the current house view", effective=None, expiry=None, refs=("outcome:12",)):
@@ -79,114 +70,45 @@ def _stored(session):
 
 def test_names_are_exported():
     for name in (
-        "MemoryRecord", "MemoryScope", "Standard", "write_memory", "propose_memory",
-        "verify_memory", "propose_standard", "approve_standard", "current_standard",
+        "Standard", "propose_standard", "approve_standard", "current_standard",
     ):
         assert name in kognita.__all__
         assert hasattr(kognita, name)
     assert EventType.MEMORY_WRITE.value == "MEMORY_WRITE"
 
 
-def test_working_memory_expires_with_the_run(ready, evidence):
-    session = ready
-    record = write_memory(session, _record(MemoryScope.WORKING), evidence=evidence, correlation_id="run-1", run_id="run-1", now=NOW)
-    assert record.scope is MemoryScope.WORKING
-    assert record.content not in json.dumps(_writes(session)[-1].payload)
-    run = session.get(RunRecord, "run-1")
-    run.control_state = "paused"
-    session.add(run)
-    session.flush()
-    write_memory(session, _record(MemoryScope.WORKING, content="A fresh working note"), evidence=evidence, correlation_id="run-1", run_id="run-1", now=NOW)
-    run.control_state = "recovered"
-    session.add(run)
-    session.flush()
-    with pytest.raises(ValueError, match="MEMORY_EXPIRED"):
-        write_memory(session, _record(MemoryScope.WORKING), evidence=evidence, correlation_id="run-1", run_id="run-1", now=NOW)
-    run.control_state = "live"
-    session.add(run)
-    session.flush()
-    with pytest.raises(ValueError, match="MEMORY_EXPIRED"):
-        write_memory(session, _record(MemoryScope.WORKING), evidence=evidence, correlation_id="run-1", run_id="run-1", now=NOW + timedelta(seconds=3600))
-    with pytest.raises(ValueError, match="MEMORY_EXPIRED"):
-        write_memory(session, _record(MemoryScope.WORKING, expiry=NOW + timedelta(days=2)), evidence=evidence, correlation_id="run-1", run_id="run-1", now=NOW)
-    with pytest.raises(ValueError, match="MEMORY_WORKING_RUN"):
-        write_memory(session, _record(MemoryScope.WORKING, run_id="missing"), evidence=evidence, correlation_id="missing", run_id="missing", now=NOW)
-    verify_chain(session)
+def test_kognita_keeps_no_working_or_client_memory():
+    for name in ("MemoryRecord", "MemoryScope", "write_memory", "propose_memory", "verify_memory"):
+        assert name not in kognita.__all__ and not hasattr(kognita, name)
 
 
-@pytest.mark.parametrize("memory_type", ["inferred preference", "AI hypothesis"])
-@pytest.mark.parametrize("scope", [MemoryScope.RELATIONSHIP, MemoryScope.INSTITUTIONAL])
-def test_direct_inference_write_is_denied(ready, evidence, memory_type, scope):
-    session = ready
-    if scope is MemoryScope.INSTITUTIONAL:
-        with pytest.raises(ValueError, match="MEMORY_DIRECT_WRITE"):
-            _record(scope, memory_type)
-        return
-    with pytest.raises(ValueError, match="MEMORY_DIRECT_WRITE"):
-        write_memory(session, _record(scope, memory_type), evidence=evidence, correlation_id="i1", now=NOW)
-    assert _writes(session) == []
-    denied = session.exec(select(EvidenceEvent).where(EvidenceEvent.event_type == EventType.MEMORY_WRITE)).all()[-1]
-    assert denied.payload["allowed"] is False
-    assert SENTENCE not in json.dumps(denied.payload)
-    assert SENTENCE not in _stored(session)
-
-
-def test_relationship_inference_requires_rm_verification(ready, evidence):
-    session = ready
-    proposal = propose_memory(session, _record(), evidence=evidence, correlation_id="i1", proposer_id="agent-1", now=NOW)
-    assert _writes(session) == []
-    assert SENTENCE not in json.dumps(session.exec(select(EvidenceEvent)).all()[-1].payload)
-    with pytest.raises(ValueError, match="MEMORY_VERIFIER"):
-        verify_memory(session, proposal, evidence=evidence, correlation_id="i1", verifier_id="agent-1", actor_type=ActorType.HUMAN, client_id=CLIENT, now=NOW)
-    with pytest.raises(ValueError, match="MEMORY_VERIFIER"):
-        verify_memory(session, proposal, evidence=evidence, correlation_id="i1", verifier_id=" agent-1 ", actor_type=ActorType.HUMAN, client_id=CLIENT, now=NOW)
-    with pytest.raises(ValueError, match="MEMORY_VERIFIER"):
-        verify_memory(session, proposal, evidence=evidence, correlation_id="i1", verifier_id="rm-1", actor_type=ActorType.AGENT, client_id=CLIENT, now=NOW)
-    with pytest.raises(ValueError, match="MEMORY_SCOPE"):
-        verify_memory(session, proposal, evidence=evidence, correlation_id="i1", verifier_id="rm-1", actor_type=ActorType.HUMAN, client_id=OTHER, now=NOW)
-    assert _writes(session) == []
-    record = verify_memory(session, proposal, evidence=evidence, correlation_id="i1", verifier_id="rm-1", actor_type=ActorType.HUMAN, client_id=CLIENT, now=NOW)
-    assert record.type == "inferred preference" and record.client_id == CLIENT
-    event = _writes(session)[-1]
-    assert event.payload["action"] == "verify" and event.payload["standard_version"] == ""
-    assert SENTENCE not in json.dumps(event.payload)
-    assert SENTENCE in _stored(session)
-    with pytest.raises(ValueError, match="MEMORY_BINDING"):
-        verify_memory(session, proposal, evidence=evidence, correlation_id="i1", verifier_id="rm-2", actor_type=ActorType.HUMAN, client_id=CLIENT, now=NOW)
-    verify_chain(session)
-
-
-def test_verified_fact_can_be_written_for_one_client(ready, evidence):
-    session = ready
-    record = write_memory(session, _record(type_="verified fact"), evidence=evidence, correlation_id="i1", now=NOW)
-    assert record.type == "verified fact"
-    with pytest.raises(ValueError, match="MEMORY_SCOPE"):
-        write_memory(session, _record(type_="verified fact", client=OTHER, content=f"see {CLIENT}"), evidence=evidence, correlation_id="i2", now=NOW)
-    with pytest.raises(ValueError, match="MEMORY_SCOPE"):
-        write_memory(session, _record(MemoryScope.WORKING, client=OTHER), evidence=evidence, correlation_id="run-1", run_id="run-1", now=NOW)
-    with pytest.raises(ValueError, match="MEMORY_INVALID"):
-        MemoryRecord("client 1", "text", "verified fact", timedelta(days=1), NOW + timedelta(days=1), "desk", MemoryScope.RELATIONSHIP)
-    with pytest.raises(ValueError, match="MEMORY_INVALID"):
-        MemoryRecord(CLIENT, "text", "verified fact ", timedelta(days=1), NOW + timedelta(days=1), "desk", MemoryScope.RELATIONSHIP)
+def test_memory_events_from_before_are_not_standards(ready, evidence):
+    evidence.emit(ready, correlation_id="i1", event_type=EventType.MEMORY_WRITE, actor_type=ActorType.SYSTEM, actor_id="memory", payload={
+        "allowed": True, "action": "write", "scope": "RELATIONSHIP", "client_id": CLIENT, "content_hash": "gone", "standard_version": "",
+    })
+    proposal = propose_standard(ready, _standard(), evidence=evidence, correlation_id="std", proposer_id="agent-1", usecase_id="advice", agent_name="advisor", now=NOW)
+    approve_standard(ready, proposal, evidence=evidence, correlation_id="std", approver_id="knowledge-lead", actor_type=ActorType.HUMAN, now=NOW)
+    assert current_standard(ready, "house-view", usecase_id="advice", now=NOW).version == "1"
 
 
 def test_proposal_tamper_and_wrong_kind_do_not_apply(ready, evidence):
     session = ready
-    proposal = propose_memory(session, _record(), evidence=evidence, correlation_id="i1", proposer_id="agent-1", now=NOW)
+    proposal = propose_standard(session, _standard(), evidence=evidence, correlation_id="std", proposer_id="agent-1", usecase_id="advice", agent_name="advisor", now=NOW)
     proposal.change = {**proposal.change, "body": {**proposal.change["body"], "content": "rewritten after review"}}
     session.add(proposal)
     session.flush()
-    with pytest.raises(ValueError, match="MEMORY_BINDING"):
-        verify_memory(session, proposal, evidence=evidence, correlation_id="i1", verifier_id="rm-1", actor_type=ActorType.HUMAN, client_id=CLIENT, now=NOW)
-    standard = propose_standard(session, _standard(), evidence=evidence, correlation_id="std", proposer_id="agent-1", usecase_id="advice", agent_name="advisor", now=NOW)
-    with pytest.raises(ValueError, match="MEMORY_BINDING"):
-        verify_memory(session, standard, evidence=evidence, correlation_id="i1", verifier_id="rm-1", actor_type=ActorType.HUMAN, client_id=CLIENT, now=NOW)
+    other = Proposal(kind="policy", before_snapshot={}, change=proposal.change, rationale="r", subject_type="standard", subject_id="house-view", proposer_id="agent-1")
+    session.add(other)
+    session.flush()
+    for wrong in (proposal, other):
+        with pytest.raises(ValueError, match="MEMORY_BINDING"):
+            approve_standard(session, wrong, evidence=evidence, correlation_id="std", approver_id="knowledge-lead", actor_type=ActorType.HUMAN, now=NOW)
     assert _writes(session) == []
 
 
 def test_single_client_content_cannot_enter_a_standard(ready, evidence):
     session = ready
-    propose_memory(session, _record(), evidence=evidence, correlation_id="i1", proposer_id="agent-1", now=NOW)
+    record_claim(session, Claim("c1", CLIENT, SENTENCE, ClaimType.INFERENCE), evidence=evidence, interaction_id="i1")
     for content in (
         SENTENCE,
         f"Learned from {CLIENT}",
@@ -256,14 +178,7 @@ def test_superseded_and_expired_standards_cannot_be_used(ready, evidence, engine
     assert _approved_body(session) == original
     assert original["superseded"] is None
     assert current_standard(session, "house-view", usecase_id="advice", now=NOW).version == "1"
-    with pytest.raises(ValueError, match="MEMORY_STANDARD"):
-        write_memory(session, _record(type_="verified fact"), evidence=evidence, correlation_id="i1", usecase_id="advice", standard_version="2", now=NOW)
-    recorded = write_memory(session, _record(type_="verified fact", content="A verified holding"), evidence=evidence, correlation_id="i1", usecase_id="advice", now=NOW + timedelta(days=1))
-    assert recorded.type == "verified fact"
-    assert _writes(session)[-1].payload["standard_version"] == "1"
     assert current_standard(session, "house-view", usecase_id="advice", now=LATER).version == "2"
-    with pytest.raises(ValueError, match="MEMORY_STANDARD"):
-        write_memory(session, _record(type_="verified fact", content="Another verified holding"), evidence=evidence, correlation_id="i1", usecase_id="advice", standard_version="1", now=LATER)
     with pytest.raises(ValueError, match="MEMORY_VERSION"):
         propose_standard(session, _standard(version="2", effective=LATER, content="edited in place"), evidence=evidence, correlation_id="std", proposer_id="agent-1", usecase_id="advice", agent_name="advisor", now=LATER)
     with pytest.raises(ValueError, match="MEMORY_STANDARD"):
