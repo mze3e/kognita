@@ -1352,7 +1352,7 @@ FRAMEWORK 2: WEALTH MANAGEMENT AI (70 controls)
    ├─ EVOLVE: Humans approve consequential outputs
 
 4. DATA & PRIVACY: What may agents access and retain?
-   ├─ Kognita: Entitlement filtering, field minimization, governed memory
+   ├─ Kognita: Entitlement filtering, field minimization, institutional standards
    ├─ EVOLVE: Outcome-driven learning (inferences can become facts with RM approval)
 
 5. MODEL & AGENT ASSURANCE: Does it behave reliably?

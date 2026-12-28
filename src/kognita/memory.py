@@ -1,11 +1,10 @@
-"""Governed working, relationship and institutional memory.
+"""Institutional standards: what an organization learns, approved and versioned.
 
-Working memory lasts only as long as its run. An inference becomes a
-relationship record only after a different human verifies the proposal.
-Institutional standards are proposed with evidence and take effect only when
-the use case Knowledge Lead approves them. That approval issues a new
-deployment version. A standard may cite evidence. It may not carry client
-content. Outputs record standard_version for the version actually in force.
+A standard is proposed with evidence and takes effect only when the use case
+Knowledge Lead approves it. That approval issues a new deployment version. A
+standard may cite evidence. It may not carry client content.
+
+Kognita keeps no working or client memory. A knowledge layer outside it does.
 
 The caller owns the transaction and supplies authenticated identities.
 """
@@ -15,8 +14,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from enum import Enum
+from datetime import datetime, timezone
 
 from sqlmodel import Session, select
 
@@ -26,9 +24,7 @@ from kognita.evidence import EvidenceWriter, verify_chain
 from kognita.models import (
     EvidenceEvent,
     Interaction,
-    InteractionLink,
     Proposal,
-    RunRecord,
     as_utc,
     utcnow,
 )
@@ -36,25 +32,8 @@ from kognita.retention import RetentionStore
 from kognita.vocabulary import ActorType, EventType
 
 
-class MemoryScope(str, Enum):
-    """Where a memory write is allowed to live."""
-
-    WORKING = "WORKING"
-    RELATIONSHIP = "RELATIONSHIP"
-    INSTITUTIONAL = "INSTITUTIONAL"
-
-
-_VERIFIED = "verified fact"
-_INFERRED = "inferred preference"
-_HYPOTHESIS = "AI hypothesis"
-_TYPES = frozenset({_VERIFIED, _INFERRED, _HYPOTHESIS})
-_INFERENCES = frozenset({_INFERRED, _HYPOTHESIS})
+_SCOPE = "INSTITUTIONAL"
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_LIVE = frozenset({"live", "paused"})
-_MEMORY_BODY = frozenset({
-    "client_id", "content", "type", "retention_seconds", "expiry",
-    "correction_path", "scope", "run_id",
-})
 _STANDARD_BODY = frozenset({
     "standard_id", "version", "effective", "superseded", "evidence_refs",
     "content", "expiry", "usecase_id",
@@ -77,12 +56,12 @@ def _now(at: datetime | None) -> datetime:
     return stamped.astimezone(timezone.utc)
 
 
-def _text(value: object, *, token: bool = False, limit: int = 8000) -> str:
+def _text(value: object, *, token: bool = False) -> str:
     if not isinstance(value, str) or not value or value != value.strip():
         raise ValueError("MEMORY_INVALID")
     if any(unicodedata.category(ch) == "Cf" or ord(ch) < 32 for ch in value):
         raise ValueError("MEMORY_INVALID")
-    if len(value) > limit:
+    if len(value) > 8000:
         raise ValueError("MEMORY_INVALID")
     if token and _TOKEN.fullmatch(value) is None:
         raise ValueError("MEMORY_INVALID")
@@ -98,15 +77,6 @@ def _aware(value: object, code: str = "MEMORY_INVALID") -> datetime:
     return stamped.astimezone(timezone.utc)
 
 
-def _period(value: object) -> timedelta:
-    if not isinstance(value, timedelta) or value <= timedelta(0):
-        raise ValueError("MEMORY_INVALID")
-    seconds = value.total_seconds()
-    if seconds != int(seconds) or int(seconds) > 86400 * 3650:
-        raise ValueError("MEMORY_INVALID")
-    return timedelta(seconds=int(seconds))
-
-
 def _norm(value: str) -> str:
     folded = unicodedata.normalize("NFKC", value).casefold()
     return "".join(ch for ch in folded if not ch.isspace() and unicodedata.category(ch) != "Cf")
@@ -114,43 +84,6 @@ def _norm(value: str) -> str:
 
 def _same_person(left: str, right: str) -> bool:
     return _norm(left) == _norm(right)
-
-
-@dataclass(frozen=True)
-class MemoryRecord:
-    """One client-scoped memory snapshot. Content is retained, not chained."""
-
-    client_id: str
-    content: str
-    type: str
-    retention_period: timedelta
-    expiry: datetime
-    correction_path: str
-    scope: MemoryScope
-    run_id: str = ""
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "client_id", _text(self.client_id, token=True))
-        object.__setattr__(self, "content", _text(self.content))
-        if not isinstance(self.type, str) or self.type not in _TYPES:
-            raise ValueError("MEMORY_INVALID")
-        object.__setattr__(self, "retention_period", _period(self.retention_period))
-        object.__setattr__(self, "expiry", _aware(self.expiry))
-        object.__setattr__(self, "correction_path", _text(self.correction_path, limit=500))
-        try:
-            scope = MemoryScope(self.scope)
-        except ValueError:
-            raise ValueError("MEMORY_INVALID") from None
-        object.__setattr__(self, "scope", scope)
-        run_id = self.run_id
-        if scope is MemoryScope.WORKING:
-            object.__setattr__(self, "run_id", _text(run_id, token=True))
-        elif run_id not in ("", None):
-            raise ValueError("MEMORY_SCOPE")
-        else:
-            object.__setattr__(self, "run_id", "")
-        if scope is MemoryScope.INSTITUTIONAL:
-            raise ValueError("MEMORY_DIRECT_WRITE")
 
 
 @dataclass(frozen=True)
@@ -206,35 +139,6 @@ def _parse_time(value: object, code: str) -> datetime | None:
     return _aware(parsed, code)
 
 
-def _memory_body(record: MemoryRecord) -> dict:
-    return {
-        "client_id": record.client_id,
-        "content": record.content,
-        "type": record.type,
-        "retention_seconds": int(record.retention_period.total_seconds()),
-        "expiry": _iso(record.expiry),
-        "correction_path": record.correction_path,
-        "scope": record.scope.value,
-        "run_id": record.run_id,
-    }
-
-
-def _record_from(body: dict) -> MemoryRecord:
-    seconds = body.get("retention_seconds") if isinstance(body, dict) else None
-    if not isinstance(body, dict) or set(body) != _MEMORY_BODY or isinstance(seconds, bool) or type(seconds) is not int:
-        raise ValueError("MEMORY_INVALID")
-    return MemoryRecord(
-        client_id=body["client_id"],
-        content=body["content"],
-        type=body["type"],
-        retention_period=timedelta(seconds=seconds),
-        expiry=_parse_time(body["expiry"], "MEMORY_INVALID"),
-        correction_path=body["correction_path"],
-        scope=body["scope"],
-        run_id=body["run_id"],
-    )
-
-
 def _standard_body(standard: Standard) -> dict:
     return {
         "standard_id": standard.standard_id,
@@ -264,13 +168,6 @@ def _standard_from(body: dict) -> Standard:
         expiry=_parse_time(body["expiry"], "MEMORY_STANDARD"),
         usecase_id=body["usecase_id"],
     )
-
-
-def _window(record: MemoryRecord, now: datetime) -> None:
-    if record.expiry <= now:
-        raise ValueError("MEMORY_EXPIRED")
-    if record.expiry > now + record.retention_period:
-        raise ValueError("MEMORY_INVALID")
 
 
 def _deny(session: Session, evidence: EvidenceWriter, correlation_id: str, code: str, **payload) -> None:
@@ -330,24 +227,22 @@ def _client_pairs(session: Session) -> list[tuple[str, str]]:
         raise ValueError("MEMORY_STANDARD") from None
     for claim in claims:
         pairs.append((claim.client_id, claim.claim))
-    for proposal in session.exec(select(Proposal).where(Proposal.kind == "relationship_memory")).all():
-        body = proposal.change.get("body") if isinstance(proposal.change, dict) else None
-        if not isinstance(body, dict):
-            raise ValueError("MEMORY_STANDARD")
-        client_id = body.get("client_id")
-        content = body.get("content")
-        if not isinstance(client_id, str) or not isinstance(content, str):
-            raise ValueError("MEMORY_STANDARD")
-        pairs.append((client_id, content))
+    # A database from before 1.0 may still hold client memory. Text that was
+    # erased cannot be compared, and does not stop new standards. Damaged text does.
+    old = [proposal.change.get("body") for proposal in session.exec(select(Proposal).where(Proposal.kind == "relationship_memory"))
+           if isinstance(proposal.change, dict)]
     for event in _events(session):
         payload = event.payload or {}
-        if payload.get("allowed") is not True or payload.get("scope") == MemoryScope.INSTITUTIONAL.value:
-            continue
-        if payload.get("action") not in ("write", "verify"):
-            raise ValueError("MEMORY_INVALID")
-        body = _read(session, payload.get("content_hash"), "MEMORY_INVALID")
-        record = _record_from(body)
-        pairs.append((record.client_id, record.content))
+        if payload.get("allowed") is True and payload.get("scope") != _SCOPE:
+            old.append({"client_id": payload.get("client_id"), "content": ""})  # Outlives the text.
+            digest = payload.get("content_hash")
+            if not isinstance(digest, str) or RetentionStore().read(session, digest) is not None:
+                old.append(_read(session, digest, "MEMORY_STANDARD"))
+    for body in old:
+        if not isinstance(body, dict):
+            raise ValueError("MEMORY_STANDARD")
+        client_id, content = body.get("client_id"), body.get("content")
+        pairs.append((client_id if isinstance(client_id, str) else "", content if isinstance(content, str) else ""))
     return pairs
 
 
@@ -364,19 +259,6 @@ def _contains_client(text: str, ids: set[str], contents: set[str]) -> bool:
         if folded == token or (len(token) >= 12 and token in folded):
             return True
     return False
-
-
-def _reject_foreign(session: Session, record: MemoryRecord) -> None:
-    ids: set[str] = set()
-    contents: set[str] = set()
-    for client_id, content in _client_pairs(session):
-        if client_id != record.client_id:
-            ids.add(client_id)
-            if content:
-                contents.add(content)
-    fields = (record.client_id, record.content, record.correction_path, record.run_id)
-    if any(_contains_client(field, ids, contents) for field in fields):
-        raise ValueError("MEMORY_SCOPE")
 
 
 def _reject_client_standard(session: Session, standard: Standard) -> None:
@@ -427,7 +309,7 @@ def _catalog(session: Session) -> _Catalog:
     order: dict[tuple[str, str], list[str]] = {}
     for event in _events(session):
         payload = event.payload or {}
-        if payload.get("scope") != MemoryScope.INSTITUTIONAL.value or payload.get("action") != "approve":
+        if payload.get("scope") != _SCOPE or payload.get("action") != "approve":
             continue
         if payload.get("allowed") is not True:
             continue
@@ -466,64 +348,6 @@ def _catalog(session: Session) -> _Catalog:
         order.setdefault((standard.usecase_id, standard.standard_id), []).append(standard.version)
         catalog.heads[(standard.usecase_id, standard.standard_id)] = standard
     return catalog
-
-
-def _version_field(standards: list[Standard]) -> str:
-    if not standards:
-        return ""
-    if len(standards) == 1:
-        return standards[0].version
-    return canonical_json({item.standard_id: item.version for item in standards})
-
-
-def _output_version(session: Session, usecase_id: str, cited: str, now: datetime) -> str:
-    if usecase_id:
-        _text(usecase_id, token=True)
-    if not isinstance(cited, str):
-        raise ValueError("MEMORY_STANDARD")
-    catalog = _catalog(session)
-    approved = [item for (usecase, _ident, _version), item in catalog.folded.items() if usecase == usecase_id] if usecase_id else []
-    current = [item for item in approved if _in_force(item, now)]
-    if approved and not current:
-        raise ValueError("MEMORY_STANDARD")
-    by_id: dict[str, list[Standard]] = {}
-    for item in current:
-        by_id.setdefault(item.standard_id, []).append(item)
-    if any(len(group) != 1 for group in by_id.values()):
-        raise ValueError("MEMORY_STANDARD")
-    field = _version_field(current)
-    if cited and cited != field:
-        raise ValueError("MEMORY_STANDARD")
-    if not usecase_id and cited:
-        raise ValueError("MEMORY_STANDARD")
-    return field
-
-
-def _run_open(session: Session, record: MemoryRecord, run_id: str, now: datetime) -> None:
-    if record.scope is not MemoryScope.WORKING or record.run_id != run_id:
-        raise ValueError("MEMORY_SCOPE")
-    run = session.get(RunRecord, run_id)
-    if run is None or run.control_state not in _LIVE:
-        raise ValueError("MEMORY_WORKING_RUN" if run is None else "MEMORY_EXPIRED")
-    started = as_utc(run.started_at)
-    if started is None:
-        raise ValueError("MEMORY_WORKING_RUN")
-    if run.wall_clock_seconds is not None:
-        span = run.wall_clock_seconds
-        if isinstance(span, bool) or not isinstance(span, (int, float)) or span < 0:
-            raise ValueError("MEMORY_WORKING_RUN")
-        end = started + timedelta(seconds=float(span))
-        if now >= end or record.expiry > end:
-            raise ValueError("MEMORY_EXPIRED")
-    links = session.exec(select(InteractionLink).where(InteractionLink.run_id == run_id)).all()
-    clients = []
-    for link in links:
-        interaction = session.get(Interaction, link.interaction_id)
-        if interaction is None or not isinstance(interaction.client_id, str) or not interaction.client_id.strip():
-            raise ValueError("MEMORY_SCOPE")
-        clients.append(interaction.client_id.strip())
-    if len(set(clients)) != 1 or clients[0] != record.client_id:
-        raise ValueError("MEMORY_SCOPE")
 
 
 def _retain(session: Session, body: dict, kind: str, correlation_id: str) -> str:
@@ -632,137 +456,6 @@ def _deployment_version(session, agent_name: str, usecase_id: str, evidence, app
     return digest
 
 
-def write_memory(
-    session: Session,
-    record: MemoryRecord,
-    *,
-    evidence: EvidenceWriter,
-    correlation_id: str,
-    run_id: str = "",
-    usecase_id: str = "",
-    standard_version: str = "",
-    now: datetime | None = None,
-) -> MemoryRecord:
-    """Write working memory, or a verified relationship fact. Inferences are refused."""
-    at = _now(now)
-    verify_chain(session)
-    try:
-        if not isinstance(record, MemoryRecord):
-            raise ValueError("MEMORY_INVALID")
-        if record.scope is MemoryScope.WORKING:
-            _run_open(session, record, run_id, at)
-        elif record.scope is MemoryScope.RELATIONSHIP:
-            if run_id:
-                raise ValueError("MEMORY_SCOPE")
-            if record.type != _VERIFIED:
-                raise ValueError("MEMORY_DIRECT_WRITE")
-        else:
-            raise ValueError("MEMORY_DIRECT_WRITE")
-        _window(record, at)
-        _reject_foreign(session, record)
-        version = _output_version(session, usecase_id, standard_version, at)
-        body = _memory_body(record)
-        digest = _retain(session, body, "memory", correlation_id)
-        _emit(session, evidence, correlation_id, ActorType.SYSTEM, "memory", {
-            "action": "write", "scope": record.scope.value, "client_id": record.client_id,
-            "run_id": record.run_id, "type": record.type, "content_hash": digest,
-            "standard_version": version, "usecase_id": usecase_id,
-        })
-        return _record_from(body)
-    except ValueError as exc:
-        scope = record.scope.value if isinstance(getattr(record, "scope", None), MemoryScope) else ""
-        client = record.client_id if isinstance(getattr(record, "client_id", None), str) else ""
-        _deny(session, evidence, correlation_id, _code(exc), scope=scope, client_id=client, usecase_id=usecase_id)
-
-
-def propose_memory(
-    session: Session,
-    record: MemoryRecord,
-    *,
-    evidence: EvidenceWriter,
-    correlation_id: str,
-    proposer_id: str,
-    usecase_id: str = "",
-    now: datetime | None = None,
-) -> Proposal:
-    """Hold a relationship inference. It is not a record until verify_memory."""
-    at = _now(now)
-    verify_chain(session)
-    proposer = _person(proposer_id, "MEMORY_INVALID")
-    if not isinstance(record, MemoryRecord) or record.scope is not MemoryScope.RELATIONSHIP or record.type not in _INFERENCES:
-        raise ValueError("MEMORY_PROPOSAL")
-    _window(record, at)
-    _reject_foreign(session, record)
-    if usecase_id:
-        _text(usecase_id, token=True)
-    body = _memory_body(record)
-    proposal = Proposal(
-        kind="relationship_memory",
-        before_snapshot={"body": None, "usecase_id": usecase_id},
-        change={"body": body, "usecase_id": usecase_id},
-        rationale=record.correction_path,
-        subject_type="relationship_memory",
-        subject_id=record.client_id,
-        proposer_id=proposer,
-    )
-    try:
-        return _propose(session, proposal, evidence=evidence, correlation_id=correlation_id)
-    except ApprovalError:
-        raise ValueError("MEMORY_BINDING") from None
-
-
-def verify_memory(
-    session: Session,
-    proposal: Proposal,
-    *,
-    evidence: EvidenceWriter,
-    correlation_id: str,
-    verifier_id: str,
-    actor_type: ActorType,
-    client_id: str,
-    usecase_id: str = "",
-    standard_version: str = "",
-    now: datetime | None = None,
-) -> MemoryRecord:
-    """Apply a relationship inference after a different human has verified it."""
-    at = _now(now)
-    verify_chain(session)
-    verifier = _person(verifier_id, "MEMORY_VERIFIER")
-    if actor_type != ActorType.HUMAN:
-        _deny(session, evidence, correlation_id, "MEMORY_VERIFIER", client_id=client_id)
-    try:
-        row, digest = _fresh(session, proposal, "relationship_memory")
-        if _same_person(verifier, row.proposer_id):
-            raise ValueError("MEMORY_VERIFIER")
-        body = row.change.get("body") if isinstance(row.change, dict) else None
-        record = _record_from(body)
-        if record.scope is not MemoryScope.RELATIONSHIP or record.type not in _INFERENCES:
-            raise ValueError("MEMORY_PROPOSAL")
-        if not isinstance(client_id, str) or client_id != record.client_id or row.subject_id != record.client_id:
-            raise ValueError("MEMORY_SCOPE")
-        if (row.change.get("usecase_id") or "") != usecase_id:
-            raise ValueError("MEMORY_BINDING")
-        _window(record, at)
-        _reject_foreign(session, record)
-        version = _output_version(session, usecase_id, standard_version, at)
-        with session.begin_nested():
-            _claim(session, row.id, digest)
-            session.refresh(row)
-            if _proposal_hash(row) != digest or _record_from(row.change["body"]) != record:
-                raise ValueError("MEMORY_BINDING")
-            stored = _memory_body(record)
-            content_hash = _retain(session, stored, "memory", correlation_id)
-            _emit(session, evidence, correlation_id, ActorType.HUMAN, verifier, {
-                "action": "verify", "scope": MemoryScope.RELATIONSHIP.value,
-                "client_id": record.client_id, "type": record.type, "content_hash": content_hash,
-                "standard_version": version, "usecase_id": usecase_id, "proposal_id": row.id,
-            })
-        return _record_from(stored)
-    except ValueError as exc:
-        session.expire_all()
-        _deny(session, evidence, correlation_id, _code(exc), client_id=client_id if isinstance(client_id, str) else "", usecase_id=usecase_id)
-
-
 def propose_standard(
     session: Session,
     standard: Standard,
@@ -804,7 +497,7 @@ def propose_standard(
         except ApprovalError:
             raise ValueError("MEMORY_BINDING") from None
     except ValueError as exc:
-        _deny(session, evidence, correlation_id, _code(exc), scope=MemoryScope.INSTITUTIONAL.value)
+        _deny(session, evidence, correlation_id, _code(exc), scope=_SCOPE)
 
 
 def approve_standard(
@@ -856,7 +549,7 @@ def approve_standard(
             stored = _standard_body(standard)
             content_hash = _retain(session, stored, "standard", correlation_id)
             _emit(session, evidence, correlation_id, ActorType.HUMAN, approver, {
-                "action": "approve", "scope": MemoryScope.INSTITUTIONAL.value,
+                "action": "approve", "scope": _SCOPE,
                 "standard_id": standard.standard_id, "standard_version": standard.version,
                 "content_hash": content_hash, "usecase_id": usecase_id,
                 "effective": _iso(standard.effective),
@@ -871,7 +564,7 @@ def approve_standard(
         return _standard_from(stored)
     except ValueError as exc:
         session.expire_all()
-        _deny(session, evidence, correlation_id, _code(exc), scope=MemoryScope.INSTITUTIONAL.value)
+        _deny(session, evidence, correlation_id, _code(exc), scope=_SCOPE)
 
 
 def current_standard(
@@ -896,12 +589,7 @@ def current_standard(
 
 
 __all__ = [
-    "MemoryRecord",
-    "MemoryScope",
     "Standard",
-    "write_memory",
-    "propose_memory",
-    "verify_memory",
     "propose_standard",
     "approve_standard",
     "current_standard",

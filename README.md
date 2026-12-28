@@ -268,11 +268,11 @@ The outcome and recorder parts shipped in v0.4.1. Autonomy gates shipped in v0.5
 
 **Autonomy earns its expansion (0.5, shipped).** Raising an agent's autonomy level requires thresholds on those metrics. The evidence is necessary, not sufficient: the accountable owner still approves. If three consecutive observation windows breach the lower thresholds or show sustained decline, the agent's effective level steps down one step.
 
-**Institutional memory.** A pattern in RM corrections or outcomes becomes a proposed change. The Knowledge Lead approves it as a new dated version. Learning is versioned, never edited in place. Memory writes record the institutional standard that is in force. Model and tool events record the use-case `standard_version` instead. See [Claims](#claims).
+**Institutional memory.** A pattern in RM corrections or outcomes becomes a proposed change. The Knowledge Lead approves it as a new dated version. Learning is versioned, never edited in place. Approving a standard records its version. Model and tool events record the use-case `standard_version` instead. See [Claims](#claims).
 
 ## Claims
 
-The blocks below write `claims.db`, `facts.db` and `memory.db` in the current
+The blocks below write `claims.db`, `facts.db` and `standards.db` in the current
 directory. Delete a file before running its block again.
 
 `kognita.claims` provides `Claim`, `ClaimType`, `ValidatorStatus` and the
@@ -719,19 +719,11 @@ rule, findings = parse_rule({
 assert rule is None and "reasoning trace" in findings[0].message
 ```
 
-## Memory governance
+## Institutional standards
 
-`MemoryScope` is `WORKING`, `RELATIONSHIP` or `INSTITUTIONAL`. A `MemoryRecord`
-names one client and a closed type: `verified fact`, `inferred preference` or
-`AI hypothesis`. It carries a retention period, an expiry and a correction path.
-
-Working memory is written with `write_memory` for a live run linked to that
-one client. It stops being writable when the run is recovered, revoked or past
-its wall clock, and an expiry later than the run is refused. Relationship
-inferences cannot be written directly. `propose_memory` holds the diff.
-`verify_memory` turns it into a record only when a different human verifies
-the same client. A verified fact may be written directly. A second client id,
-or another client's content, is refused.
+Kognita keeps no working memory and no memory about clients. A knowledge layer
+outside Kognita stores those. Kognita keeps the standards an organization
+learns, because an approved standard is a governance record.
 
 Institutional learning uses `propose_standard` and `approve_standard`. The
 proposal carries evidence references. Only the in-force use case's Knowledge
@@ -741,49 +733,32 @@ deployment hash. The manifest's memory behavior records the standard id and
 version. Prompt text is left as it was. `current_standard` returns the single
 in-force version. A future, superseded or expired standard is refused.
 
-Client ids and client content are refused in a standard, including text copied
-from a proposal that is not yet a record. Where a use case has an approved
-standard, memory outputs record `standard_version` for the version actually in
-force. Citing a superseded or not-yet-effective version is refused. Content
+The id of a client with an interaction or a claim, and the text of client
+claims, are refused in a standard. Content
 stays in the retention store. The evidence chain stores the hash.
 
-An inference cannot be written straight into relationship memory. With no
-institutional standard in force, a verified fact still records
-`standard_version` as an empty string. That field is the memory catalog, not
-the use-case record.
-
 ```python
-from datetime import datetime, timedelta, timezone
-from sqlmodel import Session, select
+from datetime import datetime, timezone
+from sqlmodel import Session
 
-from kognita import MemoryRecord, MemoryScope, write_memory
+from kognita import Standard, current_standard, propose_standard
 from kognita.db import create_all, make_engine
 from kognita.evidence import EvidenceWriter
-from kognita.models import EvidenceEvent
-from kognita.vocabulary import EventType
 
 when = datetime(2026, 10, 1, tzinfo=timezone.utc)
-engine = make_engine("memory.db")
+engine = make_engine("standards.db")
 create_all(engine)
 writer = EvidenceWriter(engine)
 with Session(engine) as session:
+    propose_standard(session, Standard(
+        "house-view", "1", when, None, ("outcome:12",),
+        "Use the current house view", usecase_id="advice",
+    ), evidence=writer, correlation_id="standard", proposer_id="agent-1",
+        usecase_id="advice", agent_name="advisor", now=when)
     try:
-        write_memory(session, MemoryRecord(
-            "client-1", "Client may be considering a sale", "inferred preference",
-            timedelta(days=30), when + timedelta(days=30), "RM desk",
-            MemoryScope.RELATIONSHIP,
-        ), evidence=writer, correlation_id="memory", now=when)
+        current_standard(session, "house-view", usecase_id="advice", now=when)
     except ValueError as exc:
-        assert str(exc) == "MEMORY_DIRECT_WRITE"
-    write_memory(session, MemoryRecord(
-        "client-1", "The client asked for income", "verified fact",
-        timedelta(days=30), when + timedelta(days=30), "RM desk",
-        MemoryScope.RELATIONSHIP,
-    ), evidence=writer, correlation_id="memory", now=when)
-    event = session.exec(select(EvidenceEvent).where(
-        EvidenceEvent.event_type == EventType.MEMORY_WRITE
-    )).all()[-1]
-    assert event.payload["standard_version"] == ""
+        assert str(exc) == "MEMORY_STANDARD"  # Proposed, not approved.
 ```
 
 Gateway `MODEL_CALL` events and governed tool outputs record the
@@ -928,7 +903,7 @@ The 0.6 controls are in this tree. These limits are part of how they work:
 - **Material text is not turned into a claim for you.** A tier 2 or high-materiality gateway response, and a client communication at house view or above, is released only when that exact text was already recorded and released for the audience. Degraded gateway mode cannot read the store, so it refuses that prose with `C1-UNKNOWN`.
 - **Freshness applies to fact-shaped values.** Retrieval items of kind `FACT`, and tool or gateway values that carry a fact contract, go through `admit_fact`. Other text is not freshness-gated.
 - **A claim cites one definition.** `definition_ref` is one term and one version. Text that uses two governed terms cannot cite both, so release is denied.
-- **Two standard versions.** Memory writes record the institutional standard in force. Gateway `MODEL_CALL` events and governed tool outputs record the `standard_version` on the in-force use-case record, or the use-case version when that field is absent. Approving a standard does not by itself rewrite the use-case record. A caller-supplied version is not copied onto the event.
+- **Two standard versions.** Approving an institutional standard records its version. Gateway `MODEL_CALL` events and governed tool outputs record the `standard_version` on the in-force use-case record, or the use-case version when that field is absent. Approving a standard does not by itself rewrite the use-case record. A caller-supplied version is not copied onto the event.
 - **A tier 1 use case can permit a shared model.** `permit_same_model` set to true allows a verifier on the producer's model, version, or provider at tier 1 only. The verifier still cannot check its own claims. Tier 2 and above ignore the permit.
 - **Fairness is a report, not a monitored metric.** Disparities are flagged to the risk owner. `--register-metric` does not create a metric. The 0.5 monitored metrics remain decision quality and reliability.
 
@@ -954,7 +929,7 @@ The test every release is measured against:
 
 **0.5 "Agents, Authority and Fleets" is released as an alpha** in v0.5.1: authenticated agent identity and workload credentials, delegated authority with dual checks, autonomy levels with evidence-gated promotion and step-down, blast-radius limits, taint isolation, anomaly containment, agent delegation and fleet controls, reversibility, and a threat model. The 0.5 definition-of-done items are complete; v0.5.1 strengthens these controls. See Known limitations for remaining gaps.
 
-The 0.6 claims controls ship in v0.6.0: typed claims, freshness, approved sources, calculation provenance, verification, memory, learning exports, sensitive attributes, evaluation, and reasoning traces. See [Claims](#claims) and the [0.6 checklist](docs/ROADMAP.md).
+The 0.6 claims controls ship in v0.6.0: typed claims, freshness, approved sources, calculation provenance, verification, institutional standards, learning exports, sensitive attributes, evaluation, and reasoning traces. See [Claims](#claims) and the [0.6 checklist](docs/ROADMAP.md).
 
 The 0.7 trust and resilience controls ship in v0.7.0. See [Trust and resilience](#trust-and-resilience-07) and the [0.7 checklist](docs/ROADMAP.md).
 
@@ -992,7 +967,7 @@ kognita.sources      approved sources and supersession
 kognita.calculations registered calculation services
 kognita.verification independent claim verification
 kognita.definitions  governed business terms
-kognita.memory       working, relationship and institutional memory
+kognita.memory       institutional standards
 kognita.learning     learning export controls
 kognita.sensitive    special-category and vulnerability gates
 kognita.evaluation   recorded evaluation results and fairness rates

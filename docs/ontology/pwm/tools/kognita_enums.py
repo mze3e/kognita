@@ -56,7 +56,6 @@ CASES = {
     "StaleAction": ("StaleActionScheme", lambda: enum_values("vocabulary.py", "StaleAction"), set()),
     "ClaimType": ("ClaimTypeScheme", lambda: enum_values("claims.py", "ClaimType"), set()),
     "ValidatorStatus": ("ValidatorStatusScheme", lambda: enum_values("claims.py", "ValidatorStatus"), set()),
-    "MemoryScope": ("MemoryScopeScheme", lambda: enum_values("memory.py", "MemoryScope"), set()),
     "DrillKind": ("DrillKindScheme", lambda: enum_values("breaker.py", "DrillKind"), set()),
     "RecordClasses": ("RecordClassScheme", lambda: tuple_values("retention.py", "_RECORD_CLASSES"), set()),
     "ActionVerbs": ("ActionVerbScheme", lambda: tuple_values("authority.py", "_VERBS"), set()),
