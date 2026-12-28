@@ -733,12 +733,20 @@ class McpProxy:
                 refs = str(evaluation.decision_id), str(event_id)
                 cancel = release.cancel
 
+            engine = sess.get_bind()
+
             def dispatch():
                 if mount is None:
                     return self._invoke(rpc_method, params, rpc_id, headers, state)
                 state["proxied"] = True
                 try:
-                    return _BackendPayload(result=mount.call(env, bare, release, refs))
+                    from contextlib import nullcontext
+                    from kognita._actions import _local_read_lease
+                    lease = None
+                    if bound_run is not None and release is None and bare in ("whoami", "get_context_pack", "get_passage"):
+                        lease = _local_read_lease(engine, evaluation.request_id, lifecycle)
+                    with lease or nullcontext():
+                        return _BackendPayload(result=mount.call(env, bare, release, refs))
                 except Exception as exc:
                     raise _BackendUnavailable("Kognos unavailable") from exc
 

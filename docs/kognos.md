@@ -96,3 +96,11 @@ decision outcome separately from its release.
 A proxy crash during a pending action can leave recovery paused. Avoid
 retrying an uncertain write blindly. Check the evidence, pending action
 and proposal status before recovery. A timeout does not confirm rollback.
+
+For a file-backed SQLite evidence database on a local POSIX filesystem,
+an interrupted mounted read records the identity of a worker lock next
+to the database. Recovery checks that the exact file is still present and
+can be exclusively locked before treating the read as stopped. Never
+replace these files. A missing lock, an unknown action or a write with
+unconfirmed settlement stays pending. Lock files from interrupted reads
+may remain after recovery. The directory must be private to Kognita.
