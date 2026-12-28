@@ -110,6 +110,7 @@ class BackendServer:
 
     name: str
     url: str
+    mount: Any = None
 
 
 @dataclass(frozen=True)
@@ -294,6 +295,13 @@ def _servers_from_config(value: Any) -> tuple[BackendServer, ...]:
             raise ConfigError("each backend server needs a name")
         if name in seen:
             raise ConfigError(f"backend server {name!r} is named more than once")
+        if "kognos" in item:
+            if set(item) != {"name", "kognos"} or "/" in name:
+                raise ConfigError("A Kognos mount has no upstream URL")
+            from kognita._kognos import Mount
+            servers.append(BackendServer(name, "", Mount(item["kognos"])))
+            seen.add(name)
+            continue
         if not isinstance(url, str) or "://" not in url:
             raise ConfigError(f"backend server {name!r} needs a url")
         seen.add(name)
@@ -646,6 +654,17 @@ class McpProxy:
                      "_require_client_run": True},
         )
 
+        mount = None
+        if rpc_method == "tools/call":
+            try:
+                server, bare = self._route(envelope_tool)
+            except _InvalidParams:
+                pass  # Preserve the existing governed invalid-route response.
+            else:
+                mount = server.mount
+                if mount is not None and (admitted or not mount.admits(envelope, bare)):
+                    identity_checks.append(Check(check="KOGNOS-SCOPE", regime="INTERNAL",
+                        result=CheckResult.FAIL, citation="KOGNOS-SCOPE"))
         state = {"proxied": False}
         lifecycle = {}
         registry = ToolRegistry()
@@ -697,8 +716,17 @@ class McpProxy:
                     if row is not None and row.ended:
                         return False
                 return True
+            def dispatch():
+                if mount is None:
+                    return self._invoke(rpc_method, params, rpc_id, headers, state)
+                state["proxied"] = True
+                try:
+                    return _BackendPayload(result=mount.call(env, bare))
+                except Exception as exc:
+                    raise _BackendUnavailable("Kognos unavailable") from exc
+
             outcome, value = _bounded(
-                lambda: self._invoke(rpc_method, params, rpc_id, headers, state),
+                dispatch,
                 seconds=seconds, agent=agent_name,
                 run=headers.get('run_id'), delegation=envelope.delegation_id,
                 cancel=(lambda: cancel(rpc_id)) if callable(cancel) else None,
@@ -827,6 +855,23 @@ class McpProxy:
                 status=200,
                 evaluation=evaluation,
             )
+        if mount is not None:
+            from sqlmodel import select
+            from kognita.models import EvidenceEvent
+            from kognita.vocabulary import EventType as EvidenceType
+            event_id = session.exec(select(EvidenceEvent.id).where(
+                EvidenceEvent.correlation_id == evaluation.request_id,
+                EvidenceEvent.event_type == EvidenceType.POLICY_DECISION,
+            )).one_or_none()
+            if not event_id or not evaluation.decision_id or not isinstance(result.data, _BackendPayload):
+                return self._unavailable(rpc_id)
+            if not isinstance(result.data.result, dict):
+                return self._unavailable(rpc_id)
+            result.data.result["_meta"] = {"governance": {
+                "decisionId": str(evaluation.decision_id), "evidenceId": str(event_id),
+                "citations": [c.citation for c in evaluation.basis()],
+                "outcome": evaluation.outcome.value,
+            }}
         return self._succeeded(rpc_id, result.data, evaluation)
 
     def _succeeded(self, rpc_id: Any, data: Any, evaluation: Evaluation) -> McpResponse:
@@ -916,7 +961,12 @@ class McpProxy:
         tools: list[Any] = []
         several = len(self.servers) > 1
         for server in self.servers:
-            payload = self._rpc(server, "tools/list", {}, rpc_id, headers, state)
+            if server.mount is not None:
+                from kognos.service import MCP_TOOLS
+                from kognita._kognos import READS
+                payload = _BackendPayload(result={"tools": [t for t in MCP_TOOLS if t["name"] in READS]})
+            else:
+                payload = self._rpc(server, "tools/list", {}, rpc_id, headers, state)
             if payload.error is not None:
                 raise _BackendUnavailable("backend tools/list failed")
             result = payload.result if isinstance(payload.result, dict) else {}
