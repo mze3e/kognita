@@ -119,6 +119,13 @@ def test_client_memory_from_before_cannot_enter_a_standard(ready, evidence):
         with pytest.raises(ValueError, match="MEMORY_CLIENT_CONTENT"):
             propose(content)
     propose("Use the current house view")
+    # Damaged text might be client content, so nothing passes until it is resolved.
+    row = session.get(RetainedContent, kept)
+    row.body += " "
+    session.add(row)
+    session.flush()
+    with pytest.raises(ValueError, match="MEMORY_STANDARD"):
+        propose("Use the revised house view")
 
 
 def test_single_client_content_cannot_enter_a_standard(ready, evidence):

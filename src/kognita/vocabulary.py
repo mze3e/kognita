@@ -97,7 +97,8 @@ class EventType(str, Enum):
     #: A registered source version was superseded and its dependents were invalidated.
     SOURCE_SUPERSEDED = "SOURCE_SUPERSEDED"
     LEARNING_EXPORT = "LEARNING_EXPORT"
-    #: An approved institutional standard. Proposals are not writes. Chains from
+    #: An approved institutional standard, or a refused proposal or approval of one
+    #: (allowed is false). Proposals are not writes. Chains from
     #: before 1.0 can also hold working and relationship memory.
     MEMORY_WRITE = "MEMORY_WRITE"
     POLICY_DECISION = "POLICY_DECISION"

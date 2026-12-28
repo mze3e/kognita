@@ -228,20 +228,21 @@ def _client_pairs(session: Session) -> list[tuple[str, str]]:
     for claim in claims:
         pairs.append((claim.client_id, claim.claim))
     # A database from before 1.0 may still hold client memory. Text that was
-    # purged or damaged cannot be compared, and does not stop new standards.
+    # erased cannot be compared, and does not stop new standards. Damaged text does.
     old = [proposal.change.get("body") for proposal in session.exec(select(Proposal).where(Proposal.kind == "relationship_memory"))
            if isinstance(proposal.change, dict)]
     for event in _events(session):
         payload = event.payload or {}
         if payload.get("allowed") is True and payload.get("scope") != _SCOPE:
             old.append({"client_id": payload.get("client_id"), "content": ""})  # Outlives the text.
-            try:
-                old.append(_read(session, payload.get("content_hash"), "MEMORY_INVALID"))
-            except ValueError:
-                continue
+            digest = payload.get("content_hash")
+            if not isinstance(digest, str) or RetentionStore().read(session, digest) is not None:
+                old.append(_read(session, digest, "MEMORY_STANDARD"))
     for body in old:
-        if isinstance(body, dict) and isinstance(body.get("client_id"), str) and isinstance(body.get("content"), str):
-            pairs.append((body["client_id"], body["content"]))
+        if not isinstance(body, dict):
+            raise ValueError("MEMORY_STANDARD")
+        client_id, content = body.get("client_id"), body.get("content")
+        pairs.append((client_id if isinstance(client_id, str) else "", content if isinstance(content, str) else ""))
     return pairs
 
 
