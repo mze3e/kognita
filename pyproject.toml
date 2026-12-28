@@ -198,6 +198,7 @@ source_modules = [
     "kognita.memory",
     "kognita.intervention",
     "kognita.mcp",
+    "kognita._kognos",
     "kognita.origination",
     "kognita.outcomes",
     "kognita.migrations",
