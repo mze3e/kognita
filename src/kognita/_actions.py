@@ -46,6 +46,9 @@ def _stop(*, agent=None, run=None, delegation=None):
 def _bounded(fn, *, seconds, agent, run, delegation, cancel=None, _authority=(), _check=None, _lifecycle=None):
     """Return an outcome; cancellation is confirmed only by the transport."""
     if seconds <= 0:
+        if _lifecycle is not None:
+            _lifecycle['settled'] = Event()
+            _lifecycle['settled'].set()
         return 'timeout', None
     done, stop = Event(), Event()
     if _lifecycle is not None:
@@ -191,13 +194,32 @@ def _reconcile_actions(session, run_id, evidence):
     # completion or explicit transport confirmation can settle this barrier.
     rows = session.exec(select(_PendingAction.id).where(
         _PendingAction.run_id == run_id).limit(100)).all()
+    cleanup = []
     for action_id in rows:
         with _lock:
             lifecycle = _uncertain.get(session.get_bind(), {}).get(action_id)
         if ((lifecycle and (lifecycle['settled'].is_set() or lifecycle.get('canceled')))
                 or (not lifecycle and _local_read_stopped(session, action_id, run_id))):
+            if not lifecycle or lifecycle.get('local_read_inode'):
+                cleanup.append(_read_lock_path(session.get_bind(), action_id))
             _finish_action(session, action_id, evidence, _lifecycle=lifecycle, _commit=False)
     session.flush()
+    if cleanup:
+        # Recovery can be committed by the caller. Rollback must preserve proof.
+        from sqlalchemy import event
+        transaction = session.get_transaction()
+
+        def remove_settled(current):
+            if current.get_transaction() is not transaction or current.in_nested_transaction():
+                return
+            for path in cleanup:
+                if path is not None:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+        event.listen(session, "after_commit", remove_settled, once=True)
 
 
 def _recover(session, steps, evidence, correlation_id, registry=None):
@@ -269,6 +291,7 @@ def _local_read_lease(engine, action_id, lifecycle):
         return stream
     except BaseException:
         stream.close()
+        path.unlink(missing_ok=True)
         raise
 
 

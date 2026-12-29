@@ -66,7 +66,7 @@ class Mount:
         return (key in self.scopes and name in READS
                 and env.arguments.get("purpose", env.purpose) == env.purpose)
 
-    def call(self, env, name, release=None, refs=None, *, read_stop=None):
+    def call(self, env, name, release=None, refs=None, *, read_stop=None, authority_live=None):
         from kognos.index import SqliteIndex
         from kognos.models import CallerContext
         from kognos.service import FirmBrainService, dispatch_mcp_tool
@@ -95,7 +95,7 @@ class Mount:
                     raise PermissionError("KOGNOS-INDEX")
                 if name in ("propose", "apply_proposal"):
                     grant = self.writes[env.agent_name, env.principal, env.purpose, env.delegation_id]
-                    value = store(index, caller, env, self.root, grant, release, refs)
+                    value = store(index, caller, env, self.root, grant, release, refs, authority_live)
                 else:
                     check_read()
                     index.conn.execute("BEGIN")
@@ -161,7 +161,7 @@ def verified(env, root, grant):
         return False
 
 
-def store(index, caller, env, root, grant, release, refs):
+def store(index, caller, env, root, grant, release, refs, authority_live):
     from hashlib import sha256
     from kognos.service import FirmBrainService
     from kognos.vault import dump_front_matter_value, load_note
@@ -182,6 +182,8 @@ def store(index, caller, env, root, grant, release, refs):
                 or resource != (note_id if applying else tier) or payload["content_hash"] != note.content_hash
                 or not verified(env, root, grant)):
             raise PermissionError("KOGNOS-VERIFIER")
+        if authority_live is None or not authority_live():
+            raise PermissionError("KOGNOS-AUTHORITY")
         release.begin()
         return GateDecision("ALLOW", *refs, reason="KOGNOS-VERIFIER")
 

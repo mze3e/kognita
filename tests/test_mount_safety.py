@@ -56,8 +56,11 @@ def test_recovery_needs_the_same_finished_read_after_restart(tmp_path):
         assert session.get(_PendingAction, "active") is None
         assert session.get(_PendingAction, "missing") is not None
         assert session.get(_PendingAction, "unknown") is not None
+        path = _actions._read_lock_path(restarted, "active")
+        assert path.exists()
         session.commit()
         assert verify_chain(session) > 0
+        assert not path.exists()
 
 
 def test_long_database_lock_name(tmp_path):
@@ -73,3 +76,22 @@ def test_long_database_lock_name(tmp_path):
     assert lock != _actions._read_lock_path(make_engine(other), "request")
     assert lock != _actions._read_lock_path(engine, "other")
     lock.touch()
+
+
+def test_write_gate_rechecks_every_authority(session):
+    from datetime import timedelta
+    from conftest import NOW
+    from kognita.mcp import _mounted_authority_live
+    from kognita.models import _Authority
+
+    for key, minutes in (("grant", 10), ("delegate", 20)):
+        session.add(_Authority(id=key, kind="delegation", grantee="helper", body={
+            "valid_from": NOW.isoformat(),
+            "valid_until": (NOW + timedelta(minutes=minutes)).isoformat(),
+        }))
+    session.flush()
+    chain = {"grant", "delegate"}
+    assert _mounted_authority_live(session, chain, NOW)
+    assert not _mounted_authority_live(session, chain, NOW + timedelta(minutes=10))
+    assert not _mounted_authority_live(session, chain | {"missing"}, NOW)
+    assert not _mounted_authority_live(session, set(), NOW)

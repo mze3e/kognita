@@ -427,6 +427,19 @@ def _package_version() -> str:
     return __version__
 
 
+def _mounted_authority_live(session, identities, at):
+    from kognita.authority import _live
+    from kognita.models import _Authority
+
+    if not identities:
+        return False
+    for identity in identities:
+        row = session.get(_Authority, identity, populate_existing=True)
+        if row is None or row.ended or not _live(row.body, at):
+            return False
+    return True
+
+
 class McpProxy:
     """MCP server that fronts the backends named in its config.
 
@@ -712,6 +725,8 @@ class McpProxy:
                     row = sess.get(RunRecord, bound_run.id, populate_existing=True)
                     if row is None or row.control_state != 'live':
                         return False
+                if mount is not None:
+                    return _mounted_authority_live(sess, authority_ids, self.evidence.clock())
                 for identity in authority_ids:
                     row = sess.get(_Authority, identity, populate_existing=True)
                     if row is not None and row.ended:
@@ -743,18 +758,29 @@ class McpProxy:
 
             engine = sess.get_bind()
 
+            def authority_live():
+                # The worker must not use the polling thread's Session or snapshot.
+                with Session(engine) as current:
+                    return _mounted_authority_live(current, authority_ids, self.evidence.clock())
+
+            lease = None
+            if (seconds > 0 and mount is not None and bound_run is not None
+                    and release is None and bare in ("whoami", "get_context_pack", "get_passage")):
+                from kognita._actions import _local_read_lease
+                try:
+                    lease = _local_read_lease(engine, evaluation.request_id, lifecycle)
+                except OSError as exc:
+                    raise _BackendUnavailable("Kognos lease unavailable") from exc
+
             def dispatch():
                 if mount is None:
                     return self._invoke(rpc_method, params, rpc_id, headers, state)
                 state["proxied"] = True
                 try:
                     from contextlib import nullcontext
-                    from kognita._actions import _local_read_lease
-                    lease = None
-                    if bound_run is not None and release is None and bare in ("whoami", "get_context_pack", "get_passage"):
-                        lease = _local_read_lease(engine, evaluation.request_id, lifecycle)
                     with lease or nullcontext():
-                        return _BackendPayload(result=mount.call(env, bare, release, refs, read_stop=read_stop))
+                        return _BackendPayload(result=mount.call(
+                            env, bare, release, refs, read_stop=read_stop, authority_live=authority_live))
                 except Exception as exc:
                     raise _BackendUnavailable("Kognos unavailable") from exc
 
