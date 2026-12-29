@@ -132,19 +132,29 @@ them under operator control instead of serving a stale snapshot.
 A client note is evidence of a verified relationship inference, not
 authority to amend a standard. Standards workflows need their own policy.
 
-A fully stopped worker whose gate never began records
+A failed or canceled write whose one-shot gate confirms it never began records
 `WRITE_NOT_STARTED`. Repeating the request then requires a new approval.
 For unknown outcomes, isolate the run, preserve the evidence database,
 proposal ledger and vault, verify the chain, and compare the proposal ID,
 note hash and applied status. Escalate discrepancies to the accountable
 operator. Do not manually clear pending actions or reuse the old approval.
 
-### Standards review limitation
+### Standards review
 
-The current Kognita standard checker compares interactions, claims and
-legacy client-memory records. It does not read the mounted vault. It can
-therefore accept a copy of client text when no matching record exists
-in those sources. Do not permit automatic promotion from vault passages
-to standards. Keep the standards reviewer separate, inspect provenance
-and reject client material. A durable cross-store provenance check needs
-its own retention and erasure design before enabling that workflow.
+Kognita compares proposed standards against signed relationship submissions
+in this evidence database, including pending drafts. The chain binds each
+approval checkpoint by hash. A missing or damaged checkpoint stops review.
+No vault read or extra copy of client text is needed. Keep the checkpoint
+store private and subject to the same protection as client records.
+
+The comparison covers normalized client IDs, note titles and bodies.
+Embedded IDs shorter than three characters and text shorter than twelve
+can be missed. Paraphrases, fragments and notes imported outside this
+database require independent provenance review. Do not automatically
+promote passages to standards. Unicode normalization also cannot identify
+all visually similar names. Verify each enrolled key against the human
+directory before enabling writes.
+
+Mounted writes require SQLite evidence. A rejected workload credential
+can be replaced, but it grants no authority. Only an explicit precommit
+failure with decision and evidence references permits reauthorization.

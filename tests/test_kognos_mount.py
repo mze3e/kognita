@@ -385,6 +385,22 @@ def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage
     hidden = _client_call(other_proxy, other, second, credential, "get_context_pack",
                           {"query": "juniper", "purpose": "COLLABORATION"})
     assert hidden["status"] == "executed" and "juniper" not in json.dumps(hidden)
+    if outage:
+        from kognita.memory import Standard, propose_standard
+        from kognita.models import Continuation
+        def promote(content):
+            standard = Standard("practice", "1", NOW, None, ("policy",), content, usecase_id="COLLABORATION")
+            propose_standard(session, standard, evidence=evidence, correlation_id="standards",
+                proposer_id="reviewer", agent_name=agent.name, usecase_id="COLLABORATION", now=NOW)
+        for content in (p["title"], "Always " + p["text"].upper(), "Client 123"):
+            with pytest.raises(ValueError, match="MEMORY_CLIENT_CONTENT"):
+                promote(content)
+        promote("Check all calculations twice")
+        row = session.exec(select(Continuation)).first()
+        row.payload = {}
+        session.flush()
+        with pytest.raises(ValueError, match="MEMORY_STANDARD"):
+            promote("Record material assumptions")
     with pytest.raises(PermissionError):
         DirectServer(ServerConfig(root, tmp_path / "direct.sqlite", {}))
 

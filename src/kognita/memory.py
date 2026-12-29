@@ -215,8 +215,51 @@ def _events(session: Session) -> list[EvidenceEvent]:
     ).all()
 
 
+def _mounted_client_pairs(session: Session):
+    """Compare signed relationship submissions without copying the vault.
+
+    Standards admission has already verified the evidence chain. Its
+    REQUESTED events bind the exact checkpoints, including refused drafts.
+    Never trust an edited checkpoint or silently ignore a missing one.
+    """
+    from kognita.canonical import canonical_hash
+    from kognita.models import Continuation
+
+    from sqlalchemy import or_
+    tool = EvidenceEvent.payload["envelope"]["tool"].as_string()
+    requests = select(EvidenceEvent.correlation_id).where(
+        EvidenceEvent.event_type == EventType.POLICY_DECISION,
+        or_(tool.in_(("propose", "apply_proposal")), tool.endswith("/propose"),
+            tool.endswith("/apply_proposal")))
+    for event in session.exec(select(EvidenceEvent).where(
+            EvidenceEvent.event_type == EventType.APPROVAL,
+            EvidenceEvent.correlation_id.in_(requests),
+            EvidenceEvent.actor_id == "governance-pdp")):
+        record = event.payload
+        if record.get("action") != "REQUESTED" or "continuation_hash" not in record:
+            continue
+        digest = record["continuation_hash"]
+        row = session.get(Continuation, digest, populate_existing=True) if isinstance(digest, str) else None
+        if row is None or canonical_hash(row.payload) != digest:
+            raise ValueError("MEMORY_STANDARD")
+        envelope = row.payload.get("envelope") or {}
+        if (envelope.get("tool") or "").split("/")[-1] not in ("propose", "apply_proposal"):
+            continue
+        args = envelope.get("arguments") or {}
+        # Older mounted checkpoints predate the explicit route check.
+        # Require the signed relationship shape for those records.
+        payload = args.get("payload")
+        if args.get("kind") != "relationship" or not isinstance(payload, dict) or not {
+                "signature", "client_id", "title", "text", "expires_at"} <= payload.keys():
+            continue
+        for field in ("text", "title"):
+            if not isinstance(payload["client_id"], str) or not isinstance(payload[field], str):
+                raise ValueError("MEMORY_STANDARD")
+            yield payload["client_id"], payload[field]
+
+
 def _client_pairs(session: Session) -> list[tuple[str, str]]:
-    pairs: list[tuple[str, str]] = []
+    pairs: list[tuple[str, str]] = list(_mounted_client_pairs(session))
     for row in session.exec(select(Interaction)).all():
         if isinstance(row.client_id, str) and row.client_id.strip():
             pairs.append((row.client_id.strip(), ""))
