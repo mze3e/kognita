@@ -33,12 +33,17 @@ def test_recovery_needs_the_same_finished_read_after_restart(tmp_path):
     with Session(engine) as session:
         session.add(RunRecord(id="run"))
         session.flush()
-        for action in ("active", "missing", "unknown"):
+        for action in ("active", "missing", "unknown", "replaced"):
             session.add(_PendingAction(id=action, run_id="run"))
             session.flush()
             lifecycle = {"settled": Event()}
             if action == "active":
                 lease = _actions._local_read_lease(engine, action, lifecycle)
+            if action == "replaced":
+                _actions._local_read_lease(engine, action, lifecycle).close()
+                original = _actions._read_lock_path(engine, action)
+                original.rename(tmp_path / "original")
+                original.touch()
             if action == "missing":
                 _actions._local_read_lease(engine, action, lifecycle).close()
                 _actions._read_lock_path(engine, action).unlink()
@@ -56,6 +61,7 @@ def test_recovery_needs_the_same_finished_read_after_restart(tmp_path):
         assert session.get(_PendingAction, "active") is None
         assert session.get(_PendingAction, "missing") is not None
         assert session.get(_PendingAction, "unknown") is not None
+        assert session.get(_PendingAction, "replaced") is not None
         path = _actions._read_lock_path(restarted, "active")
         assert path.exists()
         session.commit()
@@ -95,3 +101,48 @@ def test_write_gate_rechecks_every_authority(session):
     assert not _mounted_authority_live(session, chain, NOW + timedelta(minutes=10))
     assert not _mounted_authority_live(session, chain | {"missing"}, NOW)
     assert not _mounted_authority_live(session, set(), NOW)
+
+
+@pytest.mark.parametrize("stop", ["kill", "run", "credential", "ended", "expiry", "signature"])
+def test_last_gate_sees_committed_intervention(tmp_path, stop):
+    from datetime import timedelta
+    from sqlmodel import Session
+    from conftest import NOW
+    from kognita._kognos import WriteRelease
+    from kognita.credentials import issue, revoke
+    from kognita.db import create_all, make_engine
+    from kognita.evidence import EvidenceWriter
+    from kognita.mcp import _begin_mounted_write
+    from kognita.models import Agent, RunRecord, _Authority
+
+    engine = make_engine(tmp_path / "gate.db")
+    create_all(engine)
+    writer = EvidenceWriter(engine)
+    with Session(engine) as s:
+        agent = Agent(name="agent", owner_exec="owner")
+        run = RunRecord(id="run")
+        delegation = _Authority(id="auth", kind="delegation", grantee="agent", body={
+            "valid_from": NOW.isoformat(), "valid_until": (NOW + timedelta(seconds=1)).isoformat()})
+        s.add_all([agent, run, delegation])
+        s.flush()
+        token = issue(s, "agent", evidence=writer, actor_id="owner")
+        s.commit()
+        args = ("agent", token, "run", {"auth"})
+        prior = WriteRelease()
+        _begin_mounted_write(engine, prior, *args, lambda: NOW)
+        assert prior.started
+        if stop == "kill":
+            agent.kill_switch = True
+        elif stop == "run":
+            run.control_state = "paused"
+        elif stop == "credential":
+            revoke(s, "agent", token, evidence=writer, actor_id="owner")
+        elif stop == "ended":
+            delegation.ended = True
+        s.commit()
+    gate = WriteRelease()
+    with pytest.raises(PermissionError):
+        _begin_mounted_write(engine, gate, *args, lambda: NOW + timedelta(seconds=int(stop == "expiry")),
+                             lambda: stop != "signature")
+    assert not gate.started
+    engine.dispose()

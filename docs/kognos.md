@@ -68,7 +68,7 @@ data enabled, a matching delegation and a live bound run. For `propose`,
 send `kind` equal to `relationship` and a `payload` with string fields
 `title`, `text`, `client_id`, `expires_at` (an offset-aware signature
 expiry) and `signature` (hex). The verifier signs the bytes returned by
-`kognita._kognos.signed_content(envelope, resolved_vault_path, write)`
+`kognita_kognos.signed_content(envelope, resolved_vault_path, write)`
 after checking the full note and its destination. No private key is
 needed by the proxy. Invalid signatures are denied before retrieval.
 
@@ -104,3 +104,47 @@ can be exclusively locked before treating the read as stopped. Never
 replace these files. A missing lock, an unknown action or a write with
 unconfirmed settlement stays pending. Lock files from interrupted reads
 may remain after recovery. The directory must be private to Kognita.
+
+## Operator controls for connected writes
+
+Use a local file-backed SQLite evidence store. The worker acquires a write
+reservation and checks the current kill switch, workload credential, run,
+authority chain and signature expiry before claiming a write. A stop
+committed before the claim prevents release. Once claimed, the filesystem
+commit can finish. Never infer rollback from a timeout.
+
+Enroll the independent human's Ed25519 public key in the operator-controlled
+`KOGNITA_APPROVER_KEYS` JSON object keyed by canonical person ID. Isolate
+the operator environment from workloads. An authenticated human signs
+`kognita.approvals.approval_challenge(approval, actor)` and supplies the
+hex signature to `grant`. A verifier may approve after separate review
+of each operation. The requester and registered agents cannot approve.
+The signature on the inference cannot grant an approval. Provision only
+one identity per person and never share keys.
+
+The optional adapter is packaged as `kognita_kognos`. It requires a
+compatible Kognos installation with note validation. Client identifiers
+come from the stored delegation. Overlapping foreign write scopes are
+rejected, and the catalog excludes notes for other clients before ranking.
+Use isolated vaults per client when timing or availability matters.
+Malformed notes can prevent synchronization of the whole vault. Repair
+them under operator control instead of serving a stale snapshot.
+A client note is evidence of a verified relationship inference, not
+authority to amend a standard. Standards workflows need their own policy.
+
+A fully stopped worker whose gate never began records
+`WRITE_NOT_STARTED`. Repeating the request then requires a new approval.
+For unknown outcomes, isolate the run, preserve the evidence database,
+proposal ledger and vault, verify the chain, and compare the proposal ID,
+note hash and applied status. Escalate discrepancies to the accountable
+operator. Do not manually clear pending actions or reuse the old approval.
+
+### Standards review limitation
+
+The current Kognita standard checker compares interactions, claims and
+legacy client-memory records. It does not read the mounted vault. It can
+therefore accept a copy of client text when no matching record exists
+in those sources. Do not permit automatic promotion from vault passages
+to standards. Keep the standards reviewer separate, inspect provenance
+and reject client material. A durable cross-store provenance check needs
+its own retention and erasure design before enabling that workflow.

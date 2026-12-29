@@ -162,3 +162,35 @@ jobs:
           node-version: "22"
       - run: npm ci --prefix verify-ts
       - run: npm test --prefix verify-ts
+
+  connected:
+    name: Mounted vault and runtime
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kognita
+      - uses: actions/checkout@v4
+        with:
+          repository: mze3e/kognos
+          ref: 577a35241f882f1d9147477d5720dda0c4785c23
+          path: kognos
+      - uses: actions/checkout@v4
+        with:
+          repository: mze3e/kontexa
+          ref: 33f2ff7847b8b5348b6599c3ac873b1c202e74e7
+          path: kontexa
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v6
+      - working-directory: kognita
+        run: |
+          uv python install 3.12
+          uv sync --frozen --python 3.12 --extra dev --extra signing --extra vec
+          uv pip install --no-deps ../kognos
+          .venv/bin/python -c "import kognos, kognita_kognos"
+          .venv/bin/python -m pytest -q tests/test_kognos_mount.py tests/test_mount_safety.py
+          .venv/bin/import-linter lint

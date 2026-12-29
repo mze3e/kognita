@@ -127,7 +127,7 @@ const {port, delegationId, context, name, args} = JSON.parse(readFileSync(0, 'ut
 const host = '127.0.0.1:' + port;
 const url = 'http://' + host;
 const dispatcher = new GovernedToolDispatcher({proxyUrl: url});
-const client = new KognosClient({dispatcher, proxyUrl: url + '/mcp', delegationId,
+const client = new KognosClient({dispatcher, proxyUrl: url + '/mcp', delegationId, allowWrites: true,
     profile: {workspaceRoot: process.cwd(), allowedHosts: [host], allowedSchemes: ['http:'], allowPrivateNetwork: true}});
 client.register();
 const outcome = await client.call(name, args, context).catch(error => {
@@ -147,24 +147,24 @@ console.log(JSON.stringify(outcome));
             thread.join()
 
 
-def test_signed_write(session, evidence, engine, tmp_path):
+def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage=False, level=3):
     from datetime import timedelta
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from sqlmodel import select
     from conftest import NOW
     from kognita import autonomy
     from kognita._fleet import _run_checks
-    from kognita._kognos import signed_content
+    from kognita_kognos import signed_content
     from kognita.authority import grant_to, delegate, Delegation
     from kognita.envelope import Envelope
     from kognita.tools import Run
-    from kognita.approvals import grant
+    from kognita.approvals import grant, approval_challenge, ApprovalError
     from kognita.models import Approval
     from kognos.server import DirectServer, ServerConfig
 
     _, credential = _delegated(session, evidence)
     agent = get(session, "dossier-agent")
-    agent.tool_allowlist = {**agent.tool_allowlist, "propose": dict(verb="draft", required_level=3,
+    agent.tool_allowlist = {**agent.tool_allowlist, "propose": dict(verb="draft", required_level=level,
         permissions=["draft"], system="fixture", client_data=True),
         "get_context_pack": dict(agent.tool_allowlist["read_note"])}
     agent.tool_allowlist = {**agent.tool_allowlist, "apply_proposal": dict(agent.tool_allowlist["propose"])}
@@ -208,7 +208,13 @@ def test_signed_write(session, evidence, engine, tmp_path):
     write["verifier"] = "Alice"
     with pytest.raises(ConfigError):
         _servers_from_config([{"name": "brain", "kognos": mount}])
+    write["verifier"] = "ａlice"
+    with pytest.raises(ConfigError):
+        _servers_from_config([{"name": "brain", "kognos": mount}])
     write["verifier"] = "bob"
+    conflict = {**mount["grants"][0], "delegation_id": "other", "write": {**write, "client_id": "456"}}
+    with pytest.raises(ConfigError):
+        _servers_from_config([{"name": "brain", "kognos": {**mount, "grants": [*mount["grants"], conflict]}}])
     servers = _servers_from_config([{"name": "brain", "kognos": mount}])
     proxy = _proxy(engine, evidence, None, servers=servers)
     p = dict(client_id="123", title="Meeting", text="Discuss juniper on Thursday",
@@ -216,12 +222,31 @@ def test_signed_write(session, evidence, engine, tmp_path):
     args = dict(kind="relationship", payload=p)
     from dataclasses import replace
     signature = key.sign(signed_content(replace(env, arguments=args), root, write)).hex()
+    from kognita_kognos import verified
+    for bad in ("bad\x1b", "bad\0", "#" + "X" * 5000):
+        invalid = replace(env, arguments={"kind": "relationship", "payload": {**p, "text": bad}})
+        invalid.arguments["payload"]["signature"] = key.sign(signed_content(invalid, root, write)).hex()
+        assert not verified(invalid, root, write)
 
+    signed = replace(env, arguments={"kind": "relationship", "payload": {**p, "signature": signature}})
+    assert verified(signed, root, write)
+    assert not verified(replace(signed, delegation_id="other"), root, write)
+    expired = replace(env, arguments={"kind": "relationship", "payload":
+        {**p, "expires_at": "2001-01-01T00:00:00Z"}})
+    expired.arguments["payload"]["signature"] = key.sign(signed_content(expired, root, write)).hex()
+    assert not verified(expired, root, write)
     session.commit()
 
     def call():
         return _client_call(proxy, did, run, credential, "propose", args)
 
+    if level != 3:
+        p["signature"] = signature
+        refused = proxy.handle("POST", "/mcp", dict(agent_name=agent.name, agent_credential=credential,
+            delegation_id=did, run_id=run.id), _call("propose", args))
+        assert refused.status == 403 and b"KOGNOS-WRITE" in refused.body
+        assert not list(root.rglob("*.md"))
+        return
     assert call()["outcome"] == "DENY"
     p["signature"] = "00" * 64
     assert call()["outcome"] == "DENY"
@@ -234,8 +259,22 @@ def test_signed_write(session, evidence, engine, tmp_path):
     assert held["checkpoint"]["approvalId"] and held["checkpoint"]["expiresAt"]
     assert not list(root.rglob("*.md"))
     approval = session.exec(select(Approval)).one()
-    grant(session, approval, approver_name="bob", evidence=evidence,
-          correlation_id="independent-review", now=NOW)
+    for alias in ("alice", "Alice", "ａlice", "dossier-agent", "bob"):
+        with pytest.raises(ApprovalError):
+            grant(session, approval, approver_name=alias, evidence=evidence,
+                  correlation_id="unsigned", now=NOW)
+    from unittest.mock import patch
+    for alias in ("Alice", "ａlice", "DOSSIER-AGENT"):
+        with patch.dict("os.environ", KOGNITA_APPROVER_KEYS=json.dumps({alias: write["public_key"]})):
+            with pytest.raises(ApprovalError):
+                grant(session, approval, approver_name=alias, evidence=evidence,
+                      signature=key.sign(approval_challenge(approval, alias)).hex(),
+                      correlation_id="signed-alias", now=NOW)
+    enrollment = json.dumps({"bob": write["public_key"]})
+    with patch.dict("os.environ", KOGNITA_APPROVER_KEYS=enrollment):
+        grant(session, approval, approver_name="bob", evidence=evidence,
+              signature=key.sign(approval_challenge(approval, "bob")).hex(),
+              correlation_id="independent-review", now=NOW)
     session.commit()
     result = call()
     assert result["status"] == "executed", result
@@ -244,17 +283,55 @@ def test_signed_write(session, evidence, engine, tmp_path):
     application = {**args, "proposal_id": proposal["proposal_id"]}
     def apply():
         return _client_call(proxy, did, run, credential, "apply_proposal", application)
-    assert apply()["outcome"] == "HUMAN_APPROVAL"
-    assert not list(root.rglob("*.md"))
-    approval = session.exec(select(Approval).order_by(Approval.id.desc())).first()
-    grant(session, approval, approver_name="bob", evidence=evidence,
-          correlation_id="independent-application", now=NOW)
-    session.commit()
-    assert apply()["status"] == "executed"
+    def approve_application():
+        assert not list(root.rglob("*.md"))
+        approval = session.exec(select(Approval).order_by(Approval.id.desc())).first()
+        with patch.dict("os.environ", KOGNITA_APPROVER_KEYS=enrollment):
+            grant(session, approval, approver_name="bob", evidence=evidence,
+                  signature=key.sign(approval_challenge(approval, "bob")).hex(),
+                  correlation_id="independent-application", now=NOW)
+        session.commit()
+    if runtime:
+        _runtime_resume(proxy, did, run, credential, application, approve_application, NOW)
+    else:
+        assert apply()["outcome"] == "HUMAN_APPROVAL"
+        approve_application()
+        if outage:
+            set_open(root, True)
+            try:
+                denied = proxy.handle("POST", "/mcp", dict(agent_name=agent.name, agent_credential=credential,
+                    delegation_id=did, run_id=run.id), _call("apply_proposal", application))
+                assert denied.status == 502
+                assert not list(root.rglob("*.md"))
+            finally:
+                set_open(root, False)
+            assert apply()["outcome"] == "HUMAN_APPROVAL"
+            approve_application()
+        assert apply()["status"] == "executed"
     assert len(list(root.rglob("*.md"))) == 1
     found = _client_call(proxy, did, run, credential, "get_context_pack",
                          {"query": "juniper", "purpose": "COLLABORATION"})
     assert "juniper" in json.dumps(found), found
+    # A separate live client is allowed the same collection in a read-only
+    # deployment. Its search cannot rank or return the first client's note.
+    other_scope = {"client": ["456"]}
+    grant_to("alice", "read", timedelta(hours=2), other_scope, session=session, evidence=evidence,
+             actor_id="admin", now=NOW)
+    other = delegate(session, Delegation(human="alice", agent=agent.name, purpose="COLLABORATION",
+        client="456", allowed_actions=["read"], allowed_data=other_scope, valid_from=NOW,
+        valid_until=NOW + timedelta(hours=1), jurisdiction="SG", task_ref="second"),
+        evidence=evidence, actor_id="alice", now=NOW)
+    second = Run()
+    _run_checks(session, second, replace(env, delegation_id=other, tool="get_context_pack"), evidence)
+    session.commit()
+    reader = {k: v for k, v in mount["grants"][0].items() if k != "write"}
+    reader["delegation_id"] = other
+    read_config = {**mount, "grants": [reader]}
+    other_proxy = _proxy(engine, evidence, None, servers=_servers_from_config([
+        {"name": "brain", "kognos": read_config}]))
+    hidden = _client_call(other_proxy, other, second, credential, "get_context_pack",
+                          {"query": "juniper", "purpose": "COLLABORATION"})
+    assert hidden["status"] == "executed" and "juniper" not in json.dumps(hidden)
     with pytest.raises(PermissionError):
         DirectServer(ServerConfig(root, tmp_path / "direct.sqlite", {}))
 
@@ -262,7 +339,7 @@ def test_signed_write(session, evidence, engine, tmp_path):
 def test_read_intervention_stops_before_dispatch(tmp_path, monkeypatch):
     from threading import Event
     from types import SimpleNamespace
-    from kognita._kognos import Mount
+    from kognita_kognos import Mount
     from kognos.index import SqliteIndex
 
     root = tmp_path / "vault"
@@ -285,4 +362,91 @@ def test_read_intervention_stops_before_dispatch(tmp_path, monkeypatch):
     with pytest.raises(InterruptedError):
         mount.call(env, "whoami", read_stop=stop)
     monkeypatch.setattr(SqliteIndex, "sync_vault", sync)
+    from contextlib import contextmanager
+    from kognos import service, writeback
+    lock = writeback.direct_lock
+    dispatch = service.dispatch_mcp_tool
+    held = []
+
+    @contextmanager
+    def observe_lock(path):
+        with lock(path):
+            held.append(path)
+            try:
+                yield
+            finally:
+                held.pop()
+
+    def observe_dispatch(brain, *args):
+        assert held == [root]
+        assert brain.index.conn.in_transaction
+        return dispatch(brain, *args)
+
+    monkeypatch.setattr(writeback, "direct_lock", observe_lock)
+    monkeypatch.setattr(service, "dispatch_mcp_tool", observe_dispatch)
     assert mount.call(env, "whoami")["content"]
+
+
+def test_runtime_resume(session, evidence, engine, tmp_path):
+    test_signed_write(session, evidence, engine, tmp_path, runtime=True)
+
+
+def _runtime_resume(proxy, did, run, credential, args, approve, now):
+    """Only the model is scripted. Both calls go through the real MCP listener."""
+    import subprocess
+    import threading
+    from pathlib import Path
+    checkout = Path(__file__).resolve().parents[2] / "kontexa"
+    if not checkout.is_dir():
+        pytest.skip("Requires sibling Kontexa checkout")
+    with proxy._make_server("127.0.0.1", 0) as http:
+        thread = threading.Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with subprocess.Popen(["node", "--input-type=module", "-e", """
+import { GovernedRuntime, GovernedToolDispatcher, KognitaGatewayClient,
+  registerKognosTools, InMemoryCheckpointStore } from './src/index.js';
+import {createInterface} from 'node:readline';
+const lines = createInterface({input: process.stdin})[Symbol.asyncIterator]();
+const {port, delegationId, context, args, clock} = JSON.parse((await lines.next()).value);
+Date.now = () => clock;
+const host = '127.0.0.1:' + port;
+const url = 'http://' + host;
+const dispatcher = new GovernedToolDispatcher({proxyUrl: url});
+const tools = registerKognosTools(dispatcher, {proxyUrl: url + '/mcp', delegationId, allowWrites: true,
+  profile: {workspaceRoot: process.cwd(), allowedHosts: [host], allowedSchemes: ['http:'], allowPrivateNetwork: true}});
+const gateway = new KognitaGatewayClient({gatewayUrl: url});
+gateway.complete = async ({messages}) => {
+  const message = messages.length ? {role:'assistant', content:'done'} : {role:'assistant',
+    tool_calls:[{id:'write',function:{name:'apply_proposal',arguments:JSON.stringify(args)}}]};
+  return {governance:{decisionId:'fixture',evidenceId:'fixture',citations:['fixture']},choices:[{message}]};
+};
+const store = new InMemoryCheckpointStore();
+const runtime = new GovernedRuntime({manifest:{agentId:context.agentId,useCase:context.purpose,
+  authorityLevel:'Act with approval',stepCap:3},dispatcher,gateway,checkpointStore:store});
+const held = await runtime.run({model:'fixture',messages:[],tools,...context});
+const id = held.checkpoint.checkpointId;
+console.log(held.status);
+await lines.next();
+const result = await runtime.resumeFromCheckpoint(id, 'retry', {workloadToken:context.workloadToken});
+console.log(result.status, (await store.get(id)).status);
+"""], cwd=checkout, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                proc.stdin.write(json.dumps(dict(port=http.server_port, delegationId=did, args=args,
+                    clock=int(now.timestamp()*1000), context=dict(agentId="dossier-agent", principalId="alice",
+                    purpose="COLLABORATION", runId=run.id, workloadToken=credential))) + "\n")
+                proc.stdin.flush()
+                assert proc.stdout.readline().strip() == "suspended"
+                approve()
+                out, _ = proc.communicate("retry\n", timeout=25)
+                assert proc.returncode == 0 and out.strip() == "finished resumed"
+        finally:
+            http.shutdown()
+            thread.join(5)
+
+
+def test_proven_precommit_failure_requires_new_approval(session, evidence, engine, tmp_path):
+    test_signed_write(session, evidence, engine, tmp_path, outage=True)
+
+
+def test_write_requires_level_three(session, evidence, engine, tmp_path):
+    test_signed_write(session, evidence, engine, tmp_path, level=2)
