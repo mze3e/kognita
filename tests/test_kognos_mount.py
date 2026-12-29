@@ -300,3 +300,32 @@ def test_recovery_needs_the_same_finished_read_after_restart(tmp_path):
         assert session.get(_PendingAction, "unknown") is not None
         session.commit()
         assert verify_chain(session) > 0
+
+
+def test_read_intervention_stops_before_dispatch(tmp_path, monkeypatch):
+    from threading import Event
+    from types import SimpleNamespace
+    from kognita._kognos import Mount
+    from kognos.index import SqliteIndex
+
+    root = tmp_path / "vault"
+    root.mkdir()
+    grant = dict(agent="helper", principal="alice", purpose="research", delegation_id="grant",
+                 collections=["policies"], zones=["advisory"], max_classification="internal")
+    mount = Mount(dict(disclose_governance=True, vault=str(root),
+                       index=str(tmp_path / "db"), grants=[grant]))
+    env = SimpleNamespace(agent_name="helper", principal="alice", purpose="research",
+                          delegation_id="grant", arguments={})
+    stop = Event()
+    sync = SqliteIndex.sync_vault
+
+    def revoke(index, vault):
+        result = sync(index, vault)
+        stop.set()
+        return result
+
+    monkeypatch.setattr(SqliteIndex, "sync_vault", revoke)
+    with pytest.raises(InterruptedError):
+        mount.call(env, "whoami", read_stop=stop)
+    monkeypatch.setattr(SqliteIndex, "sync_vault", sync)
+    assert mount.call(env, "whoami")["content"]

@@ -718,6 +718,14 @@ class McpProxy:
                         return False
                 return True
             refs = None
+            read_stop = None
+            if mount is not None and release is None:
+                from threading import Event
+                read_stop = Event()
+                # Request interruption only. Settlement requires worker exit.
+                def cancel(_rpc_id):
+                    read_stop.set()
+                    return False
             if release is not None:
                 from sqlmodel import select
                 from kognita.models import EvidenceEvent
@@ -746,7 +754,7 @@ class McpProxy:
                     if bound_run is not None and release is None and bare in ("whoami", "get_context_pack", "get_passage"):
                         lease = _local_read_lease(engine, evaluation.request_id, lifecycle)
                     with lease or nullcontext():
-                        return _BackendPayload(result=mount.call(env, bare, release, refs))
+                        return _BackendPayload(result=mount.call(env, bare, release, refs, read_stop=read_stop))
                 except Exception as exc:
                     raise _BackendUnavailable("Kognos unavailable") from exc
 

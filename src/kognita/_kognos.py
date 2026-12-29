@@ -66,7 +66,7 @@ class Mount:
         return (key in self.scopes and name in READS
                 and env.arguments.get("purpose", env.purpose) == env.purpose)
 
-    def call(self, env, name, release=None, refs=None):
+    def call(self, env, name, release=None, refs=None, *, read_stop=None):
         from kognos.index import SqliteIndex
         from kognos.models import CallerContext
         from kognos.service import FirmBrainService, dispatch_mcp_tool
@@ -77,19 +77,30 @@ class Mount:
         collections, zones, ceiling = self.scopes[env.agent_name, env.principal, env.purpose, env.delegation_id]
         caller = CallerContext(env.agent_name, env.purpose, list(collections), list(zones), ceiling,
                                allow_drafts=False, propose_locked=release is None)
+        def check_read():
+            if read_stop is not None and read_stop.is_set():
+                raise InterruptedError("Kognos read stopped")
+
+        check_read()
         with direct_lock(self.root):
+            check_read()
             if is_open(self.root):
                 raise PermissionError("KOGNOS-MODE")
             index = SqliteIndex(self.db)
             try:
+                if read_stop is not None:
+                    index.conn.set_progress_handler(read_stop.is_set, 1000)
+                check_read()
                 if index.sync_vault(self.root)["failed"]:
                     raise PermissionError("KOGNOS-INDEX")
                 if name in ("propose", "apply_proposal"):
                     grant = self.writes[env.agent_name, env.principal, env.purpose, env.delegation_id]
                     value = store(index, caller, env, self.root, grant, release, refs)
                 else:
+                    check_read()
                     index.conn.execute("BEGIN")
                     value = dispatch_mcp_tool(FirmBrainService(index), caller, name, dict(env.arguments))
+                check_read()
                 return {"content": [{"type": "text", "text": json.dumps(value, allow_nan=False)}]}
             finally:
                 index.close()
