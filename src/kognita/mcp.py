@@ -895,7 +895,7 @@ class McpProxy:
                 event_id = session.exec(select(EvidenceEvent.id).where(
                     EvidenceEvent.correlation_id == evaluation.request_id,
                     EvidenceEvent.event_type == EvidenceType.POLICY_DECISION,
-                )).one_or_none()
+                ).order_by(EvidenceEvent.sequence.desc()).limit(1)).first()
             except Exception as exc:
                 raise _EvidenceStoreUnavailable(rpc_id=rpc_id) from exc
             if event_id:

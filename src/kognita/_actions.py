@@ -248,8 +248,8 @@ def _read_lock_path(engine, action_id):
     if engine.dialect.name != 'sqlite' or not db or db == ':memory:' or engine.url.query:
         return None
     database = Path(db).resolve(strict=True)
-    digest = sha256(action_id.encode()).hexdigest()
-    return database.with_name(f'.{database.name}.read-{digest}')
+    digest = sha256(bytes(database) + b"\0" + action_id.encode()).hexdigest()
+    return database.with_name(f'.kognita-read-{digest}')
 
 
 def _local_read_lease(engine, action_id, lifecycle):

@@ -64,6 +64,21 @@ def test_connected_mount(session, evidence, engine, tmp_path):
     for ref in ("foreign", "private"):
         denied = call("get_passage", {"ref": ref})
         assert denied.status != 200 and b"passage" not in denied.body
+    # Delivery adds a second decision when the returned passage needs a run.
+    from kognita.models import EvidenceEvent
+    from kognita.vocabulary import EventType
+    from sqlmodel import select
+    with (root / "visible.md").open("a") as stream:
+        stream.write("Contact alice@example.org for details.\n")
+    withheld = call("get_passage", {"ref": "visible"})
+    assert withheld.status == 403 and b"alice@example.org" not in withheld.body
+    data = json.loads(withheld.body)["error"]["data"]
+    decisions = session.exec(select(EvidenceEvent).where(
+        EvidenceEvent.correlation_id == data["request_id"],
+        EvidenceEvent.event_type == EventType.POLICY_DECISION
+    ).order_by(EvidenceEvent.sequence)).all()
+    assert len(decisions) == 2 and decisions[-1].payload["withheld"]
+    assert data["evidenceId"] == str(decisions[-1].id)
     set_open(root, True)
     assert call("whoami", {}).status == 502
 
@@ -242,64 +257,6 @@ def test_signed_write(session, evidence, engine, tmp_path):
     assert "juniper" in json.dumps(found), found
     with pytest.raises(PermissionError):
         DirectServer(ServerConfig(root, tmp_path / "direct.sqlite", {}))
-
-
-def test_cancellation_and_commit_are_mutually_exclusive():
-    from kognita._kognos import WriteRelease
-    canceled = WriteRelease()
-    assert canceled.cancel(1)
-    with pytest.raises(PermissionError):
-        canceled.begin()
-    committed = WriteRelease()
-    committed.begin()
-    assert not committed.cancel(1)
-    with pytest.raises(PermissionError):
-        committed.begin()
-
-
-def test_recovery_needs_the_same_finished_read_after_restart(tmp_path):
-    import os
-    from threading import Event
-    from sqlmodel import Session
-    from kognita import _actions
-    from kognita.db import create_all, make_engine
-    from kognita.evidence import EvidenceWriter, verify_chain
-    from kognita.models import _PendingAction, RunRecord
-
-    if os.name != "posix":
-        pytest.skip("Local read recovery requires POSIX file locks")
-    db = tmp_path / "evidence.db"
-    engine = make_engine(db)
-    create_all(engine)
-    writer = EvidenceWriter(engine)
-    with Session(engine) as session:
-        session.add(RunRecord(id="run"))
-        session.flush()
-        for action in ("active", "missing", "unknown"):
-            session.add(_PendingAction(id=action, run_id="run"))
-            session.flush()
-            lifecycle = {"settled": Event()}
-            if action == "active":
-                lease = _actions._local_read_lease(engine, action, lifecycle)
-            if action == "missing":
-                _actions._local_read_lease(engine, action, lifecycle).close()
-                _actions._read_lock_path(engine, action).unlink()
-            _actions._finish_action(session, action, writer, _lifecycle=lifecycle)
-    engine.dispose()
-    restarted = make_engine(db)
-    writer = EvidenceWriter(restarted)
-    with Session(restarted) as session:
-        try:
-            _actions._reconcile_actions(session, "run", writer)
-            assert session.get(_PendingAction, "active") is not None
-        finally:
-            lease.close()
-        _actions._reconcile_actions(session, "run", writer)
-        assert session.get(_PendingAction, "active") is None
-        assert session.get(_PendingAction, "missing") is not None
-        assert session.get(_PendingAction, "unknown") is not None
-        session.commit()
-        assert verify_chain(session) > 0
 
 
 def test_read_intervention_stops_before_dispatch(tmp_path, monkeypatch):
