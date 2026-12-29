@@ -68,7 +68,13 @@ def _resume(session, evaluation, evidence, at):
     from kognita.envelope import Check
     if evaluation.outcome != Outcome.HUMAN_APPROVAL:
         return evaluation
-    row = session.get(_ApprovalContinuation, evaluation.envelope_hash)
+    if any(c.check == "KOGNOS-WRITE" and c.result == CheckResult.PASS for c in evaluation.checks):
+        # Acquire SQLite's writer reservation even when the first hold
+        # does not exist yet. Keep it through record() and checkpointing.
+        session.execute(update(_ApprovalContinuation).where(
+            _ApprovalContinuation.envelope_hash == evaluation.envelope_hash
+        ).values(consumed=_ApprovalContinuation.consumed).execution_options(synchronize_session=False))
+    row = session.get(_ApprovalContinuation, evaluation.envelope_hash, populate_existing=True)
     if row is None:
         return evaluation
     approval = session.get(Approval, row.approval_id)
@@ -373,7 +379,8 @@ def _verify_mounted_approver(session, approval, name, signature):
     from kognita.models import GovernanceDecision
     from kognita.memory import _same_person
     decision = session.get(GovernanceDecision, approval.decision_id)
-    if not decision or (decision.tool or "").split("/")[-1] not in {"propose", "apply_proposal"}:
+    if not decision or not any(c.get("check") == "KOGNOS-WRITE" and c.get("result") == "pass"
+                               for c in decision.checks):
         return
     from kognita.models import Agent
     if any(_same_person(name, agent) for agent in session.exec(select(Agent.name))):

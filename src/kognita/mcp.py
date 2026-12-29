@@ -427,6 +427,16 @@ def _package_version() -> str:
     return __version__
 
 
+def _latest_decision_event(session, request_id):
+    from sqlmodel import select
+    from kognita.models import EvidenceEvent
+    from kognita.vocabulary import EventType
+    return session.exec(select(EvidenceEvent.id).where(
+        EvidenceEvent.correlation_id == request_id,
+        EvidenceEvent.event_type == EventType.POLICY_DECISION,
+    ).order_by(EvidenceEvent.sequence.desc()).limit(1)).first()
+
+
 def _begin_mounted_write(engine, release, agent_name, credential, run_id, identities, clock, valid=None):
     """Serialize the final claim with committed SQLite interventions."""
     from kognita.credentials import verify
@@ -480,6 +490,8 @@ class McpProxy:
     ) -> None:
         if not servers:
             raise ConfigError("servers must name one or more backend servers")
+        if engine.dialect.name != "sqlite" and any(getattr(s.mount, "writes", None) for s in servers):
+            raise ConfigError("Mounted Kognos writes require SQLite evidence")
         self.engine = engine
         self.evidence = _FailClosedEvidence(evidence)
         self.servers = tuple(servers)
@@ -761,19 +773,18 @@ class McpProxy:
                     read_stop.set()
                     return False
             if release is not None:
-                from sqlmodel import select
-                from kognita.models import EvidenceEvent
                 try:
-                    event_id = sess.exec(select(EvidenceEvent.id).where(
-                        EvidenceEvent.correlation_id == evaluation.request_id,
-                        EvidenceEvent.event_type == EventType.POLICY_DECISION,
-                    ).order_by(EvidenceEvent.sequence.desc()).limit(1)).first()
+                    event_id = _latest_decision_event(sess, evaluation.request_id)
                 except Exception as exc:
                     raise _EvidenceStoreUnavailable(rpc_id=rpc_id) from exc
-                if not event_id or not evaluation.decision_id or not bound_run or not live():
+                if not event_id or not evaluation.decision_id or not bound_run:
                     raise _BackendUnavailable("Missing write authority")
                 refs = str(evaluation.decision_id), str(event_id)
                 cancel = release.cancel
+                if not live():
+                    # Use the same pre-dispatch timeout path and retire the
+                    # spent approval only when the gate confirms cancellation.
+                    seconds = 0
 
             engine = sess.get_bind()
 
@@ -834,10 +845,10 @@ class McpProxy:
                 actor_id=agent_name, payload={'tool': env.tool, 'outcome': outcome,
                     'delegation_id': env.delegation_id,
                     'run_id': headers.get('run_id'), 'citation': 'S6C-IN-FLIGHT'})
-            if outcome == 'failed':
-                # A joined worker and a closed, never-started gate prove that
+            if outcome != 'completed':
+                # Closing the one-shot gate atomically proves that
                 # no write began. Retire the spent binding, never unspend it.
-                if release is not None and lifecycle["settled"].is_set() and release.cancel(rpc_id):
+                if release is not None and release.cancel(rpc_id):
                     from kognita.models import _ApprovalContinuation
                     spent = sess.get(_ApprovalContinuation, evaluation.envelope_hash, populate_existing=True)
                     if spent is not None and spent.consumed:
@@ -847,8 +858,9 @@ class McpProxy:
                                 "approval_id": spent.approval_id, "citation": "KOGNOS-REAUTHORIZE"})
                         sess.delete(spent)
                         sess.flush()
-                raise value
-            if outcome != 'completed':
+                        state["retry"] = {"writeNotStarted": True, "decisionId": refs[0], "evidenceId": refs[1]}
+                if outcome == "failed":
+                    raise value
                 return _BackendPayload(error={'code': -32002, 'message': outcome})
             if bound_run is None and env.delegation_id:
                 from kognita.canonical import canonical_json
@@ -868,6 +880,9 @@ class McpProxy:
                 identity_checks.append(Check(check="KOGNOS-WRITE", regime="INTERNAL",
                     result=CheckResult.FAIL, citation="KOGNOS-WRITE"))
             else:
+                from kognita.canonical import canonical_hash
+                identity_checks.append(Check(check="KOGNOS-WRITE", regime="INTERNAL",
+                    result=CheckResult.PASS, citation="KOGNOS-WRITE:" + canonical_hash(headers["run_id"])))
                 release = WriteRelease()
         # Synchronous transports without confirmed cancellation require rollback
         # for mutating operations. Read calls have no action to undo.
@@ -939,7 +954,7 @@ class McpProxy:
                 extra_checks=identity_checks,
             )
         except _BackendUnavailable:
-            return _rpc_error(rpc_id, code=-32002, message="backend unavailable", status=502)
+            return _rpc_error(rpc_id, code=-32002, message="backend unavailable", status=502, data=state.get("retry"))
         except _InvalidParams as exc:
             return _rpc_error(rpc_id, code=-32602, message=str(exc))
         except _EvidenceStoreUnavailable as exc:
@@ -963,13 +978,9 @@ class McpProxy:
         references = {}
         if mount is not None and evaluation.decision_id:
             from sqlmodel import select
-            from kognita.models import Approval, EvidenceEvent, as_utc
-            from kognita.vocabulary import EventType as EvidenceType
+            from kognita.models import Approval, as_utc
             try:
-                event_id = session.exec(select(EvidenceEvent.id).where(
-                    EvidenceEvent.correlation_id == evaluation.request_id,
-                    EvidenceEvent.event_type == EvidenceType.POLICY_DECISION,
-                ).order_by(EvidenceEvent.sequence.desc()).limit(1)).first()
+                event_id = _latest_decision_event(session, evaluation.request_id)
             except Exception as exc:
                 raise _EvidenceStoreUnavailable(rpc_id=rpc_id) from exc
             if event_id:
@@ -985,9 +996,12 @@ class McpProxy:
                 except Exception as exc:
                     raise _EvidenceStoreUnavailable(rpc_id=rpc_id) from exc
         if not released:
+            if release and references and not state["proxied"] and any(
+                    c.check == "AGENT_CREDENTIAL" and c.result == CheckResult.FAIL for c in evaluation.checks):
+                references["credentialRejected"] = True
             return self._denied(rpc_id, evaluation, references=references)
         if state.get('_outcome') in ('timeout', 'canceled', 'cancellation_requested', 'connection_aborted'):
-            return _rpc_error(rpc_id, code=-32002, message=state['_outcome'], status=502, evaluation=evaluation)
+            return _rpc_error(rpc_id, code=-32002, message=state['_outcome'], status=502, data=state.get('retry'), evaluation=evaluation)
         if rpc_method not in _IMPLEMENTED:
             return _rpc_error(
                 rpc_id,

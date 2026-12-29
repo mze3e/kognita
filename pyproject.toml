@@ -123,6 +123,7 @@ packages = ["src/kognita", "src/kognita_kognos"]
 [tool.hatch.build.targets.sdist]
 include = [
     "src/kognita/**",
+    "src/kognita_kognos/**",
     "tests/**",
     "examples/**",
     "README.md",

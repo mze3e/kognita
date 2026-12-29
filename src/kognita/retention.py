@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlmodel import Session, select
+from sqlalchemy import text
 
 from kognita.canonical import canonical_json, hash_text
 from kognita.evidence import EvidenceWriter
@@ -25,6 +26,21 @@ from kognita.models import (
     utcnow,
 )
 from kognita.vocabulary import ActorType, Classification, EventType
+
+
+# SQLite stores UTC timestamps at fixed microsecond precision. Advance
+# holds monotonically and preserve the first correlation and content.
+_REFERENCE = text("""
+    INSERT INTO retained_references(content_hash,use_case,correlation_id,retained_at)
+    VALUES (:digest,:use_case,:correlation,:stamp)
+    ON CONFLICT(content_hash,use_case) DO UPDATE SET retained_at=excluded.retained_at
+    WHERE retained_references.retained_at < excluded.retained_at
+""")
+_CONTENT = text("""
+    INSERT INTO retained_content(content_hash,kind,use_case,correlation_id,body,retained_at)
+    VALUES (:digest,:kind,:use_case,:correlation,:body,:stamp)
+    ON CONFLICT(content_hash) DO NOTHING
+""")
 
 
 _RECORD_CLASSES = (
@@ -262,6 +278,19 @@ class RetentionStore:
             elif as_utc(hold.retained_at) < as_utc(at):
                 hold.retained_at = at
             session.add(hold)
+        if session.get_bind().dialect.name == "sqlite":
+            session.flush()
+            connection = session.connection()
+            values = dict(digest=digest, use_case=use_case, correlation=correlation_id,
+                          kind=kind, body=body)
+            # Match the ORM even for whole seconds (including trailing zeros).
+            values["stamp"] = as_utc(at).replace(tzinfo=None).isoformat(" ", timespec="microseconds")
+            connection.execute(_REFERENCE, values)
+            connection.execute(_CONTENT, values)
+            existing = session.identity_map.get(session.identity_key(RetainedReference, (digest, use_case)))
+            if existing is not None:
+                session.expire(existing)
+            return
         self._hold(session, digest, use_case, correlation_id, at)
         if session.get(RetainedContent, digest) is not None:
             session.flush()

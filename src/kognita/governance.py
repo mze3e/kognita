@@ -701,6 +701,26 @@ def record(
             envelope_hash=envelope_hash(evaluation.envelope, attrs, evaluation.checks))
     envelope = evaluation.envelope
 
+    # The run update already holds SQLite's writer reservation. Reuse only
+    # the exact live hold after all current policy checks have run.
+    if (create_approval and evaluation.outcome == Outcome.HUMAN_APPROVAL
+            and any(c.check == "KOGNOS-WRITE" and c.result == CheckResult.PASS for c in evaluation.checks)):
+        from dataclasses import replace
+        from kognita.models import _ApprovalContinuation, as_utc
+        from kognita.vocabulary import ApprovalStatus
+        binding = session.get(_ApprovalContinuation, evaluation.envelope_hash, populate_existing=True)
+        if binding and not binding.consumed and binding.agent_name == envelope.agent_name:
+            prior = session.get(Approval, binding.approval_id, populate_existing=True)
+            if (prior and prior.envelope_hash == evaluation.envelope_hash
+                    and prior.requester_id == envelope.principal
+                    and prior.status in (ApprovalStatus.PENDING, ApprovalStatus.MARKED)
+                    and (prior.expires_at is None or as_utc(prior.expires_at) > at)):
+                original = session.get(GovernanceDecision, prior.decision_id)
+                evidence.emit(session, correlation_id=evaluation.request_id,
+                    event_type=EventType.APPROVAL, actor_id="governance-pdp",
+                    payload={"action": "PENDING_RETRY", "approval_id": prior.id})
+                return replace(evaluation, request_id=original.request_id, decision_id=original.id)
+
     decision = GovernanceDecision(
         request_id=evaluation.request_id,
         principal=envelope.principal,

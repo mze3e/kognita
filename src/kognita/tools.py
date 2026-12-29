@@ -1109,6 +1109,9 @@ def run_governed(
         run_id=None if run is None else run.id,
     )
 
+    if evaluation.request_id != resumed.request_id and evaluation.approval_required:
+        # Exact mounted retry. Keep the original interaction and checkpoint.
+        return ToolRun(evaluation=evaluation, data=None, approval_required=True)
     if evaluation.approval_required and already_granted is not None:
         evaluation = _restore_sandbox(session, evaluation, evidence, at)
 

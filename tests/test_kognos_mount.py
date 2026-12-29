@@ -147,7 +147,7 @@ console.log(JSON.stringify(outcome));
             thread.join()
 
 
-def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage=False, level=3):
+def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage=False, level=3, race=False, uncertain=False):
     from datetime import timedelta
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from sqlmodel import select
@@ -254,8 +254,26 @@ def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage
     p["text"] += " altered"
     assert call()["outcome"] == "DENY"
     p["text"] = p["text"].removesuffix(" altered")
+    if race:
+        from concurrent.futures import ThreadPoolExecutor
+        headers = dict(agent_name=agent.name, agent_credential=credential, delegation_id=did, run_id=run.id)
+        def submit(_):
+            response = proxy.handle("POST", "/mcp", headers, _call("propose", args))
+            return json.loads(response.body)["error"]["data"]["approvalId"]
+        with ThreadPoolExecutor(2) as pool:
+            first, second = pool.map(submit, range(2))
+        assert first == second
+        assert session.exec(select(Approval)).one().id == int(first)
+        p["text"] += " updated"
+        p["signature"] = key.sign(signed_content(replace(env, arguments=args), root, write)).hex()
+        assert submit(None) != first
+        return
     held = call()
     assert held["status"] == "suspended" and held["outcome"] == "HUMAN_APPROVAL"
+    if outage:
+        retry = call()["checkpoint"]
+        assert retry["approvalId"] == held["checkpoint"]["approvalId"]
+        assert retry["decisionId"] == held["checkpoint"]["decisionId"]
     assert held["checkpoint"]["approvalId"] and held["checkpoint"]["expiresAt"]
     assert not list(root.rglob("*.md"))
     approval = session.exec(select(Approval)).one()
@@ -272,6 +290,9 @@ def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage
                       correlation_id="signed-alias", now=NOW)
     enrollment = json.dumps({"bob": write["public_key"]})
     with patch.dict("os.environ", KOGNITA_APPROVER_KEYS=enrollment):
+        with pytest.raises(ApprovalError):
+            grant(session, approval, approver_name="bob", evidence=evidence,
+                  signature="00" * 64, correlation_id="bad-proof", now=NOW)
         grant(session, approval, approver_name="bob", evidence=evidence,
               signature=key.sign(approval_challenge(approval, "bob")).hex(),
               correlation_id="independent-review", now=NOW)
@@ -292,16 +313,48 @@ def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage
                   correlation_id="independent-application", now=NOW)
         session.commit()
     if runtime:
-        _runtime_resume(proxy, did, run, credential, application, approve_application, NOW)
+        _runtime_resume(proxy, did, run, credential, application, approve_application, NOW, root)
     else:
         assert apply()["outcome"] == "HUMAN_APPROVAL"
         approve_application()
+        if uncertain:
+            from kognita import mcp
+            original = mcp._begin_mounted_write
+            def lost(*args):
+                original(*args)
+                raise OSError("lost acknowledgement")
+            with patch.object(mcp, "_begin_mounted_write", lost):
+                response = proxy.handle("POST", "/mcp", dict(agent_name=agent.name, agent_credential=credential,
+                    delegation_id=did, run_id=run.id), _call("apply_proposal", application))
+                assert response.status == 502 and b"writeNotStarted" not in response.body
+            assert apply()["outcome"] == "DENY"
+            return
         if outage:
+            from kognita import _actions, mcp
+            def direct():
+                return proxy.handle("POST", "/mcp", dict(agent_name=agent.name, agent_credential=credential,
+                    delegation_id=did, run_id=run.id), _call("apply_proposal", application))
+            bounded = _actions._bounded
+            def deadline(fn, **kwargs):
+                return bounded(fn, **{**kwargs, "seconds": 0})
+            with patch.object(_actions, "_bounded", deadline):
+                failed = direct()
+                assert failed.status == 502 and json.loads(failed.body)["error"]["data"]["writeNotStarted"]
+            assert not list(root.rglob("*.md"))
+            assert apply()["outcome"] == "HUMAN_APPROVAL"
+            approve_application()
+            with patch.object(mcp, "_begin_mounted_write", side_effect=PermissionError) as gate:
+                failed = direct()
+                gate.assert_called_once()
+                assert failed.status == 502 and json.loads(failed.body)["error"]["data"]["writeNotStarted"]
+            assert not list(root.rglob("*.md"))
+            assert apply()["outcome"] == "HUMAN_APPROVAL"
+            approve_application()
             set_open(root, True)
             try:
                 denied = proxy.handle("POST", "/mcp", dict(agent_name=agent.name, agent_credential=credential,
                     delegation_id=did, run_id=run.id), _call("apply_proposal", application))
-                assert denied.status == 502
+                assert denied.status == 502 and json.loads(denied.body)["error"]["data"]["writeNotStarted"]
                 assert not list(root.rglob("*.md"))
             finally:
                 set_open(root, False)
@@ -391,7 +444,7 @@ def test_runtime_resume(session, evidence, engine, tmp_path):
     test_signed_write(session, evidence, engine, tmp_path, runtime=True)
 
 
-def _runtime_resume(proxy, did, run, credential, args, approve, now):
+def _runtime_resume(proxy, did, run, credential, args, approve, now, root):
     """Only the model is scripted. Both calls go through the real MCP listener."""
     import subprocess
     import threading
@@ -428,14 +481,38 @@ const held = await runtime.run({model:'fixture',messages:[],tools,...context});
 const id = held.checkpoint.checkpointId;
 console.log(held.status);
 await lines.next();
-const result = await runtime.resumeFromCheckpoint(id, 'retry', {workloadToken:context.workloadToken});
-console.log(result.status, (await store.get(id)).status);
+import assert from 'node:assert/strict';
+for (const workloadToken of ['wrong-credential', context.workloadToken]) {
+  await assert.rejects(runtime.resumeFromCheckpoint(id, 'retry', {workloadToken}), /did not start/);
+  console.log((await store.get(id)).status);
+  await lines.next();
+}
+const again = await runtime.resumeFromCheckpoint(id, 'retry', {workloadToken:context.workloadToken});
+assert.notEqual((await store.get(again.checkpoint.checkpointId)).approvalId, (await store.get(id)).approvalId);
+console.log(again.status);
+await lines.next();
+const next = again.checkpoint.checkpointId;
+const result = await runtime.resumeFromCheckpoint(next, 'retry', {workloadToken:context.workloadToken});
+console.log(result.status, (await store.get(next)).status);
 """], cwd=checkout, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
                 proc.stdin.write(json.dumps(dict(port=http.server_port, delegationId=did, args=args,
                     clock=int(now.timestamp()*1000), context=dict(agentId="dossier-agent", principalId="alice",
                     purpose="COLLABORATION", runId=run.id, workloadToken=credential))) + "\n")
                 proc.stdin.flush()
                 assert proc.stdout.readline().strip() == "suspended"
+                approve()
+                def retry():
+                    proc.stdin.write("retry\n")
+                    proc.stdin.flush()
+                    return proc.stdout.readline().strip()
+                assert retry() in ("pending", "approved")
+                set_open(root, True)
+                try:
+                    assert retry() in ("pending", "approved")
+                    assert not list(root.rglob("*.md"))
+                finally:
+                    set_open(root, False)
+                assert retry() == "suspended"
                 approve()
                 out, _ = proc.communicate("retry\n", timeout=25)
                 assert proc.returncode == 0 and out.strip() == "finished resumed"
@@ -450,3 +527,18 @@ def test_proven_precommit_failure_requires_new_approval(session, evidence, engin
 
 def test_write_requires_level_three(session, evidence, engine, tmp_path):
     test_signed_write(session, evidence, engine, tmp_path, level=2)
+
+def test_pending_race(tmp_path):
+    from conftest import NOW
+    from kognita.db import make_engine, create_all
+    from kognita.evidence import EvidenceWriter
+    from sqlmodel import Session
+    engine = make_engine(tmp_path / "race.sqlite")
+    create_all(engine)
+    with Session(engine) as session:
+        test_signed_write(session, EvidenceWriter(engine, clock=lambda: NOW), engine, tmp_path, race=True)
+    engine.dispose()
+
+
+def test_uncertain_commit_stays_spent(session, evidence, engine, tmp_path):
+    test_signed_write(session, evidence, engine, tmp_path, uncertain=True)

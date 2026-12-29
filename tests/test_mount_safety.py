@@ -129,7 +129,11 @@ def test_last_gate_sees_committed_intervention(tmp_path, stop):
         s.commit()
         args = ("agent", token, "run", {"auth"})
         prior = WriteRelease()
+        from sqlalchemy import event
+        statements = []
+        event.listen(engine, "before_cursor_execute", lambda conn, cursor, sql, *rest: statements.append(sql))
         _begin_mounted_write(engine, prior, *args, lambda: NOW)
+        assert statements[0] == "BEGIN IMMEDIATE"
         assert prior.started
         if stop == "kill":
             agent.kill_switch = True
@@ -146,3 +150,34 @@ def test_last_gate_sees_committed_intervention(tmp_path, stop):
                              lambda: stop != "signature")
     assert not gate.started
     engine.dispose()
+
+def test_other_server_propose_does_not_require_mount_signature(session):
+    from kognita.models import Approval, GovernanceDecision
+    from kognita.approvals import _verify_mounted_approver
+    from kognita.vocabulary import Outcome
+    decision = GovernanceDecision(tool="crm/propose", request_id="crm", checks=[],
+        envelope_hash="crm", outcome=Outcome.HUMAN_APPROVAL)
+    session.add(decision)
+    session.flush()
+    _verify_mounted_approver(session, Approval(decision_id=decision.id), "bob", None)
+
+
+def test_unsupported_write_store_refused_at_startup(evidence):
+    from types import SimpleNamespace
+    from kognita.exceptions import ConfigError
+    from test_mcp import _proxy
+    engine = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+    server = SimpleNamespace(mount=SimpleNamespace(writes={"client": True}))
+    with pytest.raises(ConfigError, match="SQLite"):
+        _proxy(engine, evidence, None, servers=[server])
+
+
+def test_latest_decision_reference(session, evidence):
+    from kognita.mcp import _latest_decision_event
+    from kognita.vocabulary import EventType
+    for _ in range(2):
+        event = evidence.emit(session, correlation_id="request", actor_id="governance-pdp",
+                              event_type=EventType.POLICY_DECISION, payload={"citation": "policy"})
+    evidence.emit(session, correlation_id="request", actor_id="governance-pdp",
+                  event_type=EventType.APPROVAL, payload={"action": "later"})
+    assert _latest_decision_event(session, "request") == event.id
