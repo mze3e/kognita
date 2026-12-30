@@ -18,3 +18,26 @@ distinguishes materiality, human involvement, provider oversight, authority,
 customer transparency, grievance handling and outcomes. A reference to
 a case is insufficient to claim resolution. Human-service handoff and
 independent case-system disposition verification remain separate work.
+
+Owner references include an assessment instant and an exclusive review
+deadline. The default window is 90 days from assessment, capped at 366
+days by engineering policy. Expired and undated records produce gaps.
+This also applies to non-applicability decisions.
+
+The [ESMA announcement](https://www.esma.europa.eu/press-news/esma-news/esma-and-national-authorities-examine-use-ai-investment-services)
+describes a 2027 supervisory exercise under existing MiFID II requirements.
+The report separates safeguards against misleading output from bias review.
+
+Selected paragraphs of the [RBI guidance](https://rbi.org.in/Scripts/NotificationUser.aspx?Id=13782&Mode=0)
+inform the voluntary profile. The institution assesses applicability.
+
+| Theme | Paragraphs |
+| --- | --- |
+| Materiality and proportionate intervention | 35 to 43 |
+| External provider assessment | 83 to 84 |
+| Agent authority and human approval | 138 to 141 |
+| Reconstructing actions and independent suspension | 142 |
+| Customer notice and explanation | 147 to 150 |
+| Human assistance and conventional channels | 151 |
+| Review authority and correction | 152 |
+| Existing grievance mechanisms | 153 |

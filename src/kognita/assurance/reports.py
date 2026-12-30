@@ -1,5 +1,5 @@
 """Signed KYA exports and evidence-backed, point-in-time profile mappings."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlmodel import select
 
@@ -123,6 +123,7 @@ _EXTERNAL_THEMES = {
         'Use-case approval and accountable ownership': ['A1', 'external approval'],
         'Staff training': ['external training'],
         'Suitability and claims review': ['external suitability'],
+        'Misleading output safeguards': ['external misleading output'],
         'Bias evaluation': ['external evaluation'],
         'Third-party oversight': ['A9', 'A4'],
         'Human review': ['external review'],
@@ -131,6 +132,9 @@ _EXTERNAL_THEMES = {
         'Materiality and human involvement': ['external materiality'],
         'Provider assurance': ['A9', 'A4'],
         'Agent authority': ['A1'],
+        'Independent suspension and termination': ['external kill switch'],
+        'Explanation of outcomes': ['external explanation'],
+        'Human assistance and conventional channels': ['external assistance'],
         'Customer transparency': ['external notice'],
         'Human review': ['external review'],
         'Grievance redress': ['external disposition'],
@@ -141,7 +145,8 @@ for _profile, _mapping in _EXTERNAL_THEMES.items():
     PROFILES[_profile] = {'version': canonical_hash(_mapping), 'themes': _mapping}
 
 
-def record_boundary(session, name, profile, control, *, status, reference, evidence, actor_id):
+def record_boundary(session, name, profile, control, *, status, reference, evidence, actor_id,
+                    assessed_at=None, review_by=None):
     """Record the owner's external source or reason for non-applicability."""
     from kognita.assurance.records import owner
     agent = owner(session, name, actor_id)
@@ -150,10 +155,17 @@ def record_boundary(session, name, profile, control, *, status, reference, evide
             or status not in ('external', 'not_applicable')
             or not isinstance(reference, str) or not reference.strip() or not agent.deployment_hash):
         raise ValueError('A12: scoped external reference or documented exception required')
+    now = evidence.clock()
+    assessed_at = now if assessed_at is None else assessed_at
+    review_by = assessed_at + timedelta(days=90) if review_by is None else review_by
+    if (assessed_at.utcoffset() is None or review_by.utcoffset() is None
+            or not assessed_at <= now < review_by <= assessed_at + timedelta(days=366)):
+        raise ValueError('A12: invalid assessment or review window')
     return emit(session, evidence, name, 'PROFILE_BOUNDARY', {
+        'assessed_at': assessed_at.isoformat(), 'review_by': review_by.isoformat(),
         'profile': profile, 'revision': PROFILES[profile]['version'], 'control': control,
         'status': status, 'reference': reference.strip(), 'deployment': agent.deployment_hash,
-    }, actor_id=actor_id, at=evidence.clock())
+    }, actor_id=actor_id, at=now)
 
 
 _ACTIONS = {'A1': {'MANIFEST'}, 'A2': set(), 'A3': {'PRODUCTION_OUTCOME'},
@@ -192,6 +204,8 @@ def conformance_report(session, name, profile, *, as_of=None):
                     and r.payload['body'].get('control') == control), None)
                 body = boundary.payload['body'] if boundary else {}
                 valid = (boundary is not None and boundary.actor_id == agent.owner_exec
+                         and body.get('assessed_at') and body.get('review_by')
+                         and datetime.fromisoformat(body['assessed_at']) <= at < datetime.fromisoformat(body['review_by'])
                          and body.get('revision') == PROFILES[profile]['version']
                          and body.get('deployment') == agent.deployment_hash)
                 mapped.append({'theme': theme, 'control': control, 'implemented_control': None,

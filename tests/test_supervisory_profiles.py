@@ -47,3 +47,25 @@ def test_owner_boundary_in_cli_history(tmp_path, profile, control):
         assert run.returncode == 0, run.stderr
         assert json.loads(run.stdout) == report
     engine.dispose()
+
+
+def test_boundary_expires_and_cannot_cross_profiles(session, evidence):
+    from kognita.models import utcnow
+    at = utcnow() + timedelta(seconds=1)
+    agent = register(session, name="bounded", owner_exec="owner")
+    evidence.clock = lambda: at
+    def record(**dates):
+        record_boundary(session, agent.name, "ESMA", "external review", status="external",
+                        reference="case", actor_id="owner", evidence=evidence, **dates)
+    def status(profile, point):
+        report = conformance_report(session, agent.name, profile, as_of=point)
+        return next(item["status"] for item in report["expectations"] if item["control"] == "external review")
+    record()
+    assert status("ESMA", at + timedelta(days=1825)) == "gap"
+    assert status("RBI-RAAI", at) == "gap"
+    for dates in (dict(assessed_at=at+timedelta(hours=1)), dict(review_by=at+timedelta(days=367))):
+        with pytest.raises(ValueError):
+            record(**dates)
+    record(review_by=at+timedelta(hours=1))
+    assert status("ESMA", at) == "external"
+    assert status("ESMA", at+timedelta(hours=1)) == "gap"
