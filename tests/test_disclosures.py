@@ -124,3 +124,107 @@ def test_mixed_decision_categories_and_date(session, evidence):
     with pytest.raises(ValueError, match="window"):
         OutputTest(assessed_at=NOW, valid_until=NOW+timedelta(days=36500),
                    exception_ref="except", safety_ref="check")
+
+
+PROVIDER = dict(classification_ref="r", eu="provider", outputs=("t",), australia="outside")
+ACTIVE = dict(classification_ref="r", eu="outside", australia="solely_automated",
+              information=("i",), decisions=("d",), includes_refusal_or_failure=False)
+MIXED = {**ACTIVE, "australia": "mixed", "decisions": ("a", "b"),
+         "modes": {"a": "solely_automated", "b": "substantial_direct"}}
+
+
+@pytest.mark.parametrize("base, change", [
+    (PROVIDER, {"outputs": ()}), (PROVIDER, {"eu": "outside"}), (PROVIDER, {"outputs": ("t", "t")}),
+    (PROVIDER, {"information": ("i",)}), (PROVIDER, {"decisions": ("d",)}),
+    (PROVIDER, {"includes_refusal_or_failure": False}),
+    (ACTIVE, {"information": ()}), (ACTIVE, {"decisions": ()}), (ACTIVE, {"includes_refusal_or_failure": None}),
+    (ACTIVE, {"information": ("i", "i")}), (ACTIVE, {"decisions": ("d", "d")}),
+    (ACTIVE, {"modes": {"d": "solely_automated"}}),
+    (MIXED, {"modes": {}}), (MIXED, {"modes": {**MIXED["modes"], "c": "solely_automated"}}),
+    (MIXED, {"modes": {"a": "solely_automated", "b": "solely_automated"}}),
+])
+def test_incomplete_scope_is_refused(base, change):
+    Scope(**base)
+    with pytest.raises(ValueError):
+        Scope(**{**base, **change})
+
+
+def test_output_test_needs_both_checks_or_an_exception():
+    window = dict(safety_ref="s", assessed_at=NOW, valid_until=NOW + timedelta(days=366))
+    OutputTest(marking_ref="m", detection_ref="d", **window)
+    OutputTest(exception_ref="e", **window)
+    for refs in ({}, {"marking_ref": "m"}, {"detection_ref": "d"},
+                 {"exception_ref": "e", "marking_ref": "m"}, {"exception_ref": "e", "detection_ref": "d"}):
+        with pytest.raises(ValueError):
+            OutputTest(**refs, **window)
+    for until in (NOW, NOW - timedelta(days=1), NOW + timedelta(days=366, seconds=1)):
+        with pytest.raises(ValueError, match="window"):
+            OutputTest(exception_ref="e", **{**window, "valid_until": until})
+
+
+def test_changed_owner_cannot_rely_on_the_earlier_classification(session, evidence):
+    agent = register(session, name="agent", owner_exec="owner")
+    deployment = agent.tool_allowlist["_deployment"]
+    scope = Scope(classification_ref="r", eu="outside", australia="outside")
+    sequence = configure_scope(session, "agent", scope, evidence=evidence, actor_id="owner")
+    agent.owner_exec = "successor"
+    session.flush()
+    options = dict(evidence=evidence, actor_id="successor")
+    with pytest.raises(ValueError, match="owner changed"):
+        approve_deployment(session, "agent", deployment=deployment, **options)
+    packet = Packet(scope_event=sequence, candidate_digest="0" * 64)
+    with pytest.raises(ValueError, match="Current owner"):
+        record_packet(session, "agent", packet, **options)
+    sequence = configure_scope(session, "agent", scope, **options)
+    record_packet(session, "agent", packet.model_copy(update={"scope_event": sequence}), **options)
+    approve_deployment(session, "agent", deployment=deployment, **options)
+
+
+def test_packet_needs_a_scope_and_cannot_attest_the_future(session, evidence):
+    register(session, name="agent", owner_exec="owner")
+    options = dict(evidence=evidence, actor_id="owner")
+    later = NOW + timedelta(seconds=1)
+    test = OutputTest(exception_ref="e", safety_ref="s", assessed_at=later, valid_until=NOW + timedelta(days=1))
+    with pytest.raises(ValueError, match="Current owner"):
+        record_packet(session, "agent", Packet(scope_event=1, candidate_digest="0" * 64), **options)
+    sequence = configure_scope(session, "agent", Scope(**PROVIDER), **options)
+    packet = Packet(scope_event=sequence, candidate_digest="0" * 64, tests={"t": test})
+    with pytest.raises(ValueError, match="future tests"):
+        record_packet(session, "agent", packet, **options)
+    evidence.clock = lambda: later
+    record_packet(session, "agent", packet, **options)
+
+
+@pytest.mark.parametrize("regime, message", [("eu", "EU applicability"), ("australia", "Australian applicability")])
+def test_each_unknown_regime_blocks_alone(session, evidence, regime, message):
+    agent = register(session, name="agent", owner_exec="owner")
+    options = dict(evidence=evidence, actor_id="owner")
+    configure_scope(session, "agent", Scope(**{"classification_ref": "r", "eu": "outside",
+                                               "australia": "outside", regime: "unknown"}), **options)
+    with pytest.raises(ValueError, match=message):
+        approve_deployment(session, "agent", deployment=agent.tool_allowlist["_deployment"], **options)
+
+
+def test_mixed_publication_needs_a_date(session, evidence):
+    register(session, name="agent", owner_exec="owner")
+    options = dict(evidence=evidence, actor_id="owner")
+    sequence = configure_scope(session, "agent", Scope(**MIXED), **options)
+    policy = Publication(version="1", publication_ref="p", information={"i": "s"},
+                         decisions={"a": "s", "b": "s"}, modes=MIXED["modes"])
+    for published, expected in ((None, 1), (NOW, 0)):
+        record_packet(session, "agent", Packet(scope_event=sequence, candidate_digest="0" * 64,
+            policy=policy.model_copy(update={"published_at": published})), **options)
+        assert len(disclosure_report(session, "agent", "0" * 64, as_of=NOW)["gaps"]) == expected
+
+
+def test_autonomy_preview_is_the_next_level_only(session, evidence):
+    from kognita.assurance.disclosures import candidate_digest
+    agent = register(session, name="agent", owner_exec="owner")
+    deployment = agent.tool_allowlist["_deployment"]
+    for level in (0, 2, True, "1"):
+        with pytest.raises(ValueError, match="next autonomy level"):
+            candidate_digest(session, "agent", deployment, actor_id="owner", target_level=level)
+    agent.autonomy_level = 6
+    session.flush()
+    with pytest.raises(ValueError, match="next autonomy level"):
+        candidate_digest(session, "agent", deployment, actor_id="owner", target_level=7)

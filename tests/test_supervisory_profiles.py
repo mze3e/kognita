@@ -69,3 +69,61 @@ def test_boundary_expires_and_cannot_cross_profiles(session, evidence):
     record(review_by=at+timedelta(hours=1))
     assert status("ESMA", at) == "external"
     assert status("ESMA", at+timedelta(hours=1)) == "gap"
+
+
+def test_boundary_rejects_foreign_controls_and_loose_evidence(session, evidence):
+    from datetime import datetime
+    agent = register(session, name="strict", owner_exec="owner")
+    def record(profile="ESMA", control="external review", reference="case", **dates):
+        return record_boundary(session, agent.name, profile, control, status="external",
+                               reference=reference, actor_id="owner", evidence=evidence, **dates)
+    record()
+    naive = datetime(2026, 1, 1)
+    for change in (dict(profile="NIST"), dict(profile="other"), dict(control="A1"),
+                   dict(control="external kill switch"), dict(control="external nothing"),
+                   dict(reference=""), dict(reference="  "), dict(reference=None), dict(reference=7)):
+        with pytest.raises(ValueError, match="A12: scoped"):
+            record(**change)
+    for dates in (dict(assessed_at=naive), dict(review_by=naive),
+                  dict(assessed_at=evidence.clock(), review_by=evidence.clock())):
+        with pytest.raises(ValueError, match="A12: invalid"):
+            record(**dates)
+    agent.deployment_hash = None
+    session.flush()
+    with pytest.raises(ValueError, match="A12: scoped"):
+        record()
+
+
+def test_boundary_belongs_to_one_owner_and_deployment(session, evidence, monkeypatch):
+    from kognita.models import utcnow
+    at = utcnow() + timedelta(seconds=1)
+    evidence.clock = lambda: at
+    agent = register(session, name="moving", owner_exec="owner")
+    record_boundary(session, agent.name, "ESMA", "external review", status="external",
+                    reference="case", actor_id="owner", evidence=evidence)
+    def status():
+        report = conformance_report(session, agent.name, "ESMA", as_of=at)
+        row, = [r for r in report["expectations"] if r["control"] == "external review"]
+        return row["status"], row["boundary_evidence"], len(row["evidence_sequences"])
+    assert status() == ("external", "case", 1)
+    from kognita.registry import approve_deployment
+    original = agent.tool_allowlist["_deployment"]
+    approved = agent.deployment_hash
+    def approve(deployment):
+        nonlocal at
+        at += timedelta(seconds=1)
+        approve_deployment(session, agent.name, deployment=deployment, evidence=evidence,
+                           actor_id=agent.owner_exec)
+    approve({**original, "instructions": "changed"})
+    assert status() == ("gap", None, 0)
+    approve(original)
+    assert agent.deployment_hash == approved
+    assert status()[0] == "external"
+    from kognita.assurance.reports import PROFILES
+    with monkeypatch.context() as patched:
+        patched.setitem(PROFILES, "ESMA", {**PROFILES["ESMA"], "version": "0" * 64})
+        assert status() == ("gap", None, 0)
+    assert status()[0] == "external"
+    agent.owner_exec = "successor"
+    approve(original)
+    assert status() == ("gap", None, 0)
