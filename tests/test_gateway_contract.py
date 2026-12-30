@@ -351,3 +351,29 @@ console.log(JSON.stringify(result));
         finally:
             server.shutdown()
             thread.join(5)
+
+
+def test_gateway_doctor_without_provider(session, evidence):
+    import os
+    from pathlib import Path
+    import subprocess
+    import threading
+    checkout = Path(__file__).resolve().parents[2] / "kontexa"
+    if not checkout.is_dir():
+        pytest.skip("Needs paired Kontexa")
+    gateway, backend, _ = _setup(session, evidence)
+    with gateway._make_server("127.0.0.1", 0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            def doctor(*args, **env):
+                return subprocess.run(["node", "bin/kontexa.js", "doctor", *args, "--gateway",
+                    f"http://127.0.0.1:{server.server_port}"], cwd=checkout,
+                    env={"PATH": os.environ["PATH"], **env}, capture_output=True, text=True, timeout=10)
+            assert doctor().returncode == 0
+            rejected = doctor(OPENAI_API_KEY="fixture-only")
+            assert rejected.returncode != 0 and "fixture-only" not in rejected.stderr
+            assert not backend.calls
+        finally:
+            server.shutdown()
+            thread.join(5)

@@ -1021,7 +1021,13 @@ class Gateway:
                 self.wfile.write(payload)
 
             def do_GET(self) -> None:  # noqa: N802
-                self._method_not_allowed()
+                if self.path != "/health":
+                    self._method_not_allowed()
+                    return
+                # Liveness only. No provider request, inventory or keys.
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
 
             def do_PUT(self) -> None:  # noqa: N802
                 self._method_not_allowed()
