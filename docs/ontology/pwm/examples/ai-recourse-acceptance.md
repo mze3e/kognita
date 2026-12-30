@@ -19,3 +19,20 @@ Use existing [PWM Complaint](../SPEC.md#Complaint) and [ComplaintOutcome](../SPE
 | Unverified or mismatched outcome | A claimed disposition has no independent case-system evidence, the case reference does not match, or the reviewer’s authority cannot be established. | Do not count the complaint as resolved. Preserve the supplied evidence and mark the corresponding verification/authority evidence unknown or failed, as applicable; escalate for institution review. |
 
 These are proposed conformance cases. At implementation, execute them against the supported interaction and case-system integration and assert both the evidence chain and A12 profile result. Validating the ontology shape alone is insufficient; do not claim regulatory certification or mandate an RBI runtime restriction.
+
+## Evidence integration available for testing
+
+The authenticated administration boundary calls `kognita.assurance.recourse.handoff`
+and commits the returned event before review. It supplies the existing interaction,
+decision sequence, opaque SHA-256 references and the institution's enrolled reviewer
+and case-system public keys. The institution must authenticate both roles and verify
+authority, actual channel access and the referenced material. A reference alone
+cannot establish that a model generated the communication or that it was delivered.
+
+Use `sign_record` for the review bound to the handoff event hash, then separately
+for the case disposition bound to the canonical hash of the signed review.
+Call `resolve` and commit only after successful verification. Retain original
+packets and rejected submissions in the case system for investigation. The
+RBI-RAAI report lists historical case evidence separately from owner declarations.
+This adapter covers corrected and overridden cases only. It does not establish
+external service availability, adjudicate complaints or authorize publication.
