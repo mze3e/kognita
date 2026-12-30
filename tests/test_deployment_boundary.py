@@ -13,7 +13,7 @@ from conftest import NOW
 from kognita.db import make_engine, create_all
 from kognita.evidence import EvidenceWriter
 from kognita.gateway import _urllib_transport
-from kognita.models import RunRecord
+from kognita.models import GovernanceDecision, RunRecord
 from test_gateway import PATH, _body
 from test_gateway_run_controls import _setup
 
@@ -49,9 +49,9 @@ def deployment(tmp_path):
         session.commit()
     headers.update(principal="alice", purpose="COLLABORATION")
     with serving(gateway._make_server("127.0.0.1", 0)) as base:
-        def post(path, **extra):
+        def post(path, _base=base, **extra):
             body = b"{}" if path == "/v1/runs" else _body("hello")
-            req = urllib.request.Request(base + path, body, {**headers, **extra})
+            req = urllib.request.Request(_base + path, body, {**headers, **extra})
             try:
                 with urllib.request.urlopen(req, timeout=15) as response:
                     return response.status, response.read()
@@ -123,3 +123,37 @@ def test_explicit_standalone_cannot_issue_runs(deployment):
     assert post("/v1/runs", **REQUIRED)[0] == 403
     assert post(PATH)[0] == 200
     assert len(backend.calls) == 1
+
+
+@contextmanager
+def standalone(gateway):
+    """A second listener on the same store that runs the legacy protocol."""
+    from dataclasses import replace
+    from test_gateway import _gateway, _Upstream
+    backend = _Upstream(b'{"model":"gateway-model","choices":[]}')
+    other = _gateway(gateway.engine, EvidenceWriter(gateway.engine, clock=lambda: NOW), backend,
+                     client=replace(gateway.client, standalone_http=True))
+    with serving(other._make_server("127.0.0.1", 0)) as base:
+        yield base, backend
+
+
+@pytest.mark.parametrize("state", ["live", "paused", "exhausted"])
+def test_standalone_listener_cannot_spend_a_run_bound_delegation(deployment, state):
+    gateway, _, post = deployment
+    with standalone(gateway) as (base, backend):
+        status, body = post(PATH, _base=base)
+        assert status == 200, body  # No run yet: an ordinary standalone caller.
+        assert len(backend.calls) == 1
+        rid = json.loads(post("/v1/runs", **REQUIRED)[1])["runId"]
+        with Session(gateway.engine) as session:
+            row = session.get(RunRecord, rid)
+            row.control_state = "paused" if state == "paused" else "live"
+            row.calls_used = 32 if state == "exhausted" else 0
+            session.commit()
+        assert post(PATH, _base=base)[0] == 403
+        assert post(PATH, _base=base, delegation_id="")[0] == 403
+        assert len(backend.calls) == 1
+        with Session(gateway.engine) as session:
+            assert session.get(RunRecord, rid).calls_used == (32 if state == "exhausted" else 0)
+            refused = session.exec(select(GovernanceDecision).order_by(GovernanceDecision.id.desc())).first()
+            assert refused is not None
