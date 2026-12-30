@@ -202,7 +202,8 @@ class _AttributePack:
     still classifies free-text arguments and can only raise this value.
     """
 
-    def __init__(self, inner: Any, classification: str | None) -> None:
+    def __init__(self, inner: Any, classification: str | None, fingerprints=()) -> None:
+        self._fingerprints = fingerprints
         self._inner = inner
         self._classification = classification
         self.name = getattr(inner, "name", "mcp")
@@ -213,6 +214,9 @@ class _AttributePack:
 
     def resolve_attributes(self, envelope: Envelope, subjects: dict[str, Any]) -> dict[str, Any]:
         attrs = dict(self._inner.resolve_attributes(envelope, subjects) or {})
+        attrs.pop("_signed_relationship", None)
+        if self._fingerprints:
+            attrs["_signed_relationship"] = list(self._fingerprints)
         if self._classification:
             # The header is a floor: it may raise the pack's label, never lower it.
             packed = attrs.get("classification")
@@ -871,9 +875,15 @@ class McpProxy:
         from kognita.registry import get
         agent = get(session, agent_name) if agent_name else None
         permission = (agent.tool_allowlist or {}).get(envelope.tool, {}) if agent else {}
+        fingerprints = ()
         release = None
         if mount is not None and bare in ("propose", "apply_proposal"):
             from kognita._kognos import WriteRelease
+            # At this point mount.admits has verified the signed relationship.
+            # Record fingerprints even if policy denies before a checkpoint.
+            if not admitted and all(c.result == CheckResult.PASS for c in identity_checks):
+                from kognita.memory import _relationship_fingerprints
+                fingerprints = _relationship_fingerprints(envelope.arguments["payload"])
             if (permission.get("verb") != "draft" or permission.get("required_level") != 3
                     or permission.get("reversible") or not permission.get("client_data")
                     or not headers.get("run_id")):
@@ -945,7 +955,7 @@ class McpProxy:
                 envelope,
                 registry=registry,
                 evidence=self.evidence,  # type: ignore[arg-type]
-                pack=_AttributePack(self.pack, typed),
+                pack=_AttributePack(self.pack, typed, fingerprints),
                 purposes=self.purposes,
                 as_of=now,
                 now=now,

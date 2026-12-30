@@ -247,6 +247,12 @@ def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage
         refused = proxy.handle("POST", "/mcp", dict(agent_name=agent.name, agent_credential=credential,
             delegation_id=did, run_id=run.id), _call("propose", args))
         assert refused.status == 403 and b"KOGNOS-WRITE" in refused.body
+        from kognita.memory import Standard, propose_standard
+        for copied in (p["text"].upper(), p["title"], "Ｄiscuss juniper on Thursday"):
+            standard = Standard("practice", "1", NOW, None, ("policy",), copied, usecase_id="COLLABORATION")
+            with pytest.raises(ValueError, match="MEMORY_CLIENT_CONTENT"):
+                propose_standard(session, standard, evidence=evidence, correlation_id="standards",
+                    proposer_id="reviewer", agent_name=agent.name, usecase_id="COLLABORATION", now=NOW)
         assert not list(root.rglob("*.md"))
         return
     assert call()["outcome"] == "DENY"

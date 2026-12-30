@@ -304,6 +304,12 @@ def _contains_client(text: str, ids: set[str], contents: set[str]) -> bool:
     return False
 
 
+def _relationship_fingerprints(payload):
+    from kognita.canonical import canonical_hash
+    return tuple(canonical_hash(["signed-relationship-v1", _norm(payload[key])])
+                 for key in ("title", "text", "client_id"))
+
+
 def _reject_client_standard(session: Session, standard: Standard) -> None:
     ids: set[str] = set()
     contents: set[str] = set()
@@ -312,6 +318,20 @@ def _reject_client_standard(session: Session, standard: Standard) -> None:
         if content:
             contents.add(content)
     fields = [standard.standard_id, standard.version, standard.content, standard.usecase_id, *standard.evidence_refs]
+    from kognita.canonical import canonical_hash
+    requested = {canonical_hash(["signed-relationship-v1", _norm(value)]) for value in fields}
+    attributes = EvidenceEvent.payload["attributes"]
+    for record in session.exec(select(attributes).where(
+            EvidenceEvent.event_type == EventType.POLICY_DECISION,
+            attributes["_signed_relationship"].as_string().is_not(None))):
+        if not isinstance(record, dict) or "_signed_relationship" not in record:
+            continue
+        fingerprints = record["_signed_relationship"]
+        if not isinstance(fingerprints, list) or len(fingerprints) != 3 or not all(
+                isinstance(item, str) and len(item) == 64 for item in fingerprints):
+            raise ValueError("MEMORY_STANDARD")
+        if requested.intersection(fingerprints):
+            raise ValueError("MEMORY_CLIENT_CONTENT")
     if any(_contains_client(field, ids, contents) for field in fields):
         raise ValueError("MEMORY_CLIENT_CONTENT")
 
