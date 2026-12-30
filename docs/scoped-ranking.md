@@ -28,3 +28,36 @@ and evidence remain in Kognita.
 
 This bridge does not move existing rows into a vault. Keep the compatibility
 path until all consumers, including Eastwind, can use the replacement.
+
+## Migrate scoring to an offline SQLite generation
+
+Keep the authoritative source ledger and evidence in Kognita. This opt-in
+path moves the scoring copy to a local Kognos database. It still reads the
+original rows to apply current permissions, construct exact content keys and
+return citations. It does not reduce source storage or replace the legacy API.
+
+1. Finish ingestion and commit. Pause imports, updates and reindexing.
+2. From an offline owner process, open a fresh read session for **one**
+   approved corpus. The export includes the whole database, including
+   restricted rows. Store it under the same access and retention controls.
+3. Build at a fresh path, compare ordered results and locators in each
+   serving scope and then configure readers to use that path.
+
+```python
+from sqlmodel import Session
+from kognita_kognos.ranking import export_snapshot, SnapshotRanking
+
+with Session(engine) as source:
+    count = export_snapshot(source, destination, embedder=embedding_model)
+reader = SnapshotRanking(embedding_model, str(destination))
+answer = ask(session, question, envelope, pack=pack, embedder=reader,
+             evidence=evidence, purposes=purposes, run=run)
+```
+
+Use the same reader on continuation. Supplying an explicit vector index
+selects that index instead. Build a new generation after changes. A new or
+edited passage missing from the selected file causes scoring to fail.
+To roll back, select the previous compatible generation or the original
+embedder explicitly. Retire old copies under the same deletion policy as
+the source. Use the live store for corpora requiring immediate erasure
+across copies until deployment automation includes snapshot retirement.
