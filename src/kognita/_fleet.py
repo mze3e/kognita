@@ -14,10 +14,19 @@ def _restore(session, run):
     run._authority_scope = dict(row.body) if row else {}
 
 
+def _run_bound(session, delegation_id):
+    """Whether any run already spends this delegation's budget."""
+    from sqlmodel import select
+    return delegation_id is not None and session.exec(select(_RunScope.id).where(
+        _RunScope.body['delegation_id'].as_string() == delegation_id).limit(1)).first() is not None
+
+
 def _run_checks(session, run, envelope, evidence):
     authority = session.get(_Authority, envelope.delegation_id, populate_existing=True) if envelope.delegation_id else None
     required_run = authority.body.get('_run') if authority else None
     if (required_run and (run is None or run.id != required_run)
+            # A caller cannot leave a paused or spent run by not naming it.
+            or run is None and _run_bound(session, envelope.delegation_id)
             or run is None and _external_agent(session, envelope.agent_name)):
         return [Check(check='S6B-RUN-ISOLATION', citation='S6B-RUN-ISOLATION',
                       regime='INTERNAL', result=CheckResult.FAIL)]
