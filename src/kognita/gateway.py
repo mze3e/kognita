@@ -62,6 +62,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
@@ -724,12 +725,18 @@ class _NoProviderRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+@lru_cache(maxsize=1)
+def _provider_opener() -> urllib.request.OpenerDirector:
+    # Built once, as urlopen does. Each new opener loads the CA store again.
+    return urllib.request.build_opener(_NoProviderRedirect())
+
+
 def _urllib_transport(
     method: str, url: str, headers: Mapping[str, str], body: bytes
 ) -> tuple[int, Mapping[str, str], bytes]:
     request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
     try:
-        with urllib.request.build_opener(_NoProviderRedirect()).open(request, timeout=60) as response:
+        with _provider_opener().open(request, timeout=60) as response:
             return response.status, dict(response.headers), response.read()
     except urllib.error.HTTPError as exc:
         if 300 <= exc.code < 400:
