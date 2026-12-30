@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, develop]
   pull_request:
-    branches: [main, codex/4a-kognos-proxy, codex/model-governance, codex/delegated-runs]
+    branches: [main, codex/4a-kognos-proxy, codex/model-governance, codex/delegated-runs, codex/model-approval]
 
 jobs:
   test:
@@ -175,12 +175,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kognos
-          ref: 4fb839773e711254d7a5dd306e2d8a3954e0d0d2
+          ref: 3764cc09ee6965a58dd400683d784acfdc3af094
           path: kognos
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kontexa
-          ref: ce7b9c48a92603c4037f26ce270709c5d779d576
+          ref: e1becaab16c8c3a3e3008d3fad928fa9851d7ac2
           path: kontexa
       - uses: actions/setup-node@v4
         with:
@@ -195,5 +195,5 @@ jobs:
           uv pip install --reinstall --no-deps dist/*.whl
           .venv/bin/python -c "import kognita_kognos as a; assert 'site-packages' in a.__file__"
           .venv/bin/python -c "import kognos, kognita_kognos"
-          .venv/bin/python -m pytest -q tests/test_kognos_mount.py tests/test_mount_safety.py tests/test_gateway_contract.py
+          .venv/bin/python -m pytest -q tests/test_kognos_mount.py tests/test_mount_safety.py tests/test_gateway_contract.py tests/test_authenticated_mcp.py
           .venv/bin/import-linter lint
