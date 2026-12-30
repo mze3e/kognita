@@ -40,3 +40,18 @@ and ranking behind the authorization boundary first. Move consumers and
 verify classification inheritance, revocation, citations, recovery and
 evidence before removing that API. Eastwind remains a separate consumer
 with its own approval and dependency constraints.
+
+### Deployment limits under review
+
+Use file-backed SQLite evidence for mounted writes. Postgres-backed
+mounted writes are unsupported. Keep parallel writes disabled until the
+deployment passes independent concurrent HTTP verification. Require one
+settled completion per approved apply and reconcile any pending release
+against the vault before retrying. The local concurrency test covers one
+writer and four simultaneous reads. It cannot establish crash durability
+on a network filesystem or after power loss.
+
+A policy denial may occur before a submitted note enters the checkpoint
+store. The standards checker cannot identify all such rejected material
+or arbitrary copies from external vaults. Keep promotion of material from
+these sources blocked until provenance and independent review cover it.
