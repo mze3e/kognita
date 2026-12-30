@@ -367,3 +367,96 @@ console.log(JSON.stringify(result));
         finally:
             server.shutdown()
             thread.join(5)
+
+
+@pytest.fixture
+def held_call(session, evidence, monkeypatch):
+    """One held model call and a signer enrolled as bob."""
+    from types import SimpleNamespace
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from kognita.canonical import canonical_json
+    from kognita.models import Approval, RunRecord
+    from test_approval_continuation import _hold
+    gateway, backend, headers = _setup(session, evidence)
+    headers.update(principal="alice", purpose="COLLABORATION")
+    headers["x-kognita-governance"] = "required"
+    headers["run_id"] = json.loads(gateway.handle("POST", "/v1/runs", headers, b"{}", session=session).body)["runId"]
+    _hold(session, "model_call")
+    held = gateway.handle("POST", PATH, headers, _body("hello"), session=session)
+    aid = json.loads(held.body)["governance"]["approvalId"]
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setenv("KOGNITA_APPROVER_KEYS", json.dumps({"bob": key.public_key().public_bytes_raw().hex()}))
+    run = session.get(RunRecord, headers["run_id"])
+
+    def decide(raw=None, **changes):
+        request = dict(action="read", actor="bob", approvalId=aid, runId=run.id, checkpoint="current")
+        request.update(changes)
+        signed = canonical_json({"domain": "kognita.model-approval", **request}).encode()
+        request["signature"] = key.sign(signed).hex()
+        body = json.dumps(raw(request) if raw else request).encode()
+        return gateway.handle("POST", "/v1/model-approvals", {}, body, session=session).status
+
+    assert decide() == 200
+    return SimpleNamespace(decide=decide, run=run, approval=session.get(Approval, int(aid)), backend=backend)
+
+
+def test_model_decision_requires_an_exact_request(held_call):
+    decide, checkpoint = held_call.decide, held_call.run.continuation_hash
+    for raw in (lambda r: [r], lambda r: {**r, "extra": "x"}, lambda r: {**r, "signature": None},
+                lambda r: {k: v for k, v in r.items() if k != "actor"}):
+        assert decide(raw) == 403
+    for changes in (dict(action="confirm"), dict(action=""), dict(actor=" bob"), dict(approvalId="x"),
+                    dict(approvalId="\u0661"), dict(approvalId="9" * 19), dict(approvalId="999"),
+                    dict(runId="missing"), dict(checkpoint=checkpoint),
+                    dict(action="confirm", checkpoint=checkpoint),
+                    dict(action="grant"), dict(action="grant", checkpoint="0" * 64),
+                    dict(action="reject"), dict(action="reject", checkpoint="0" * 64)):
+        assert decide(**changes) == 403, changes
+    assert held_call.approval.status.value == "PENDING"
+    assert decide(action="grant", checkpoint=checkpoint) == 200
+
+
+def test_model_decision_requires_the_stored_checkpoint(session, held_call, monkeypatch):
+    """Each altered checkpoint is refused by its own check, not only by its digest."""
+    from kognita import gateway as module, tools
+    run, decide = held_call.run, held_call.decide
+    original = run.continuation_hash
+    payload = tools._load_continuation(session, original)
+    sent = payload["_gateway_headers"]
+    stored, digest = {}, module.canonical_hash
+    monkeypatch.setattr(tools, "_load_continuation", lambda _session, _digest: stored["payload"])
+
+    def refused(changes, *, rehash=True):
+        stored["payload"] = {**payload, **changes}
+        # Pretend the altered checkpoint has the recorded digest, unless the digest is under test.
+        monkeypatch.setattr(module, "canonical_hash", lambda value: original
+                            if rehash and value is stored["payload"] else digest(value))
+        return decide() == 403
+
+    assert not refused({})
+    assert not refused({"note": "unrelated"})
+    assert refused({"note": "unrelated"}, rehash=False)
+    for changes in ({"kind": "tool"}, {"approval_id": payload["approval_id"] + 1},
+                    {"decision_id": payload["decision_id"] + 1}, {"envelope_hash": "0" * 64},
+                    {"_gateway_binding": "0" * 64},
+                    {"_gateway_headers": {**sent, "x-kognita-governance": "optional"}},
+                    {"_gateway_headers": {**sent, "run_id": "other"}}):
+        assert refused(changes), changes
+    run.continuation_hash = None
+    session.flush()
+    assert decide() == 403
+    assert not held_call.backend.calls
+
+
+def test_two_signature_model_approval_is_not_decided_here(session, held_call):
+    from kognita.vocabulary import ApprovalStatus
+    held_call.approval.confirmation_status = ApprovalStatus.PENDING
+    session.flush()
+    assert held_call.decide() == 403
+
+
+def test_an_enrolled_approver_cannot_share_an_agent_name(session, held_call):
+    from fixtures.agents import register
+    register(session, name="BOB", owner_exec="owner")
+    assert held_call.decide() == 403
+    assert held_call.decide(action="grant", checkpoint=held_call.run.continuation_hash) == 403
