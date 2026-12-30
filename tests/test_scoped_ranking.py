@@ -1,0 +1,68 @@
+"""Use a real broker delegation through the optional scoring bridge."""
+import pytest
+
+from kognita.retrieval import index_item, retrieve
+from kognita.vocabulary import Classification, Outcome
+from kognita_kognos.ranking import KognosRanking
+from test_run_binding_broker import _ask, _family, _index
+
+
+def test_optional_ranker_sees_only_the_authorized_snapshot(session, evidence, monkeypatch):
+    ranking = pytest.importorskip("kognos.ranking")
+    _, _, env, run = _family(session, evidence)
+    embedder = _index(session)
+    for zone, label in (("GB", Classification.C1), ("SG", Classification.C3)):
+        index_item(session, title="meeting notes", body="hidden material",
+                   zones=[zone], classification=label, embedder=embedder)
+    from kognita.models import Revocation
+    from conftest import NOW
+    index_item(session, title="meeting notes", body="withdrawn",
+               zones=["SG"], source_label="withdrawn", embedder=embedder)
+    session.add(Revocation(dimension="source", value="withdrawn", effective_from=NOW))
+    session.flush()
+    seen = []
+    original = ranking.score_passages
+    def observe(query, vector, passages):
+        rows = list(passages)
+        seen.append([body for _, body, _ in rows])
+        return original(query, vector, rows)
+    monkeypatch.setattr(ranking, "score_passages", observe)
+    bridge = KognosRanking(embedder)
+    from dataclasses import replace
+    denied = _ask(session, evidence, replace(env, context={"_agent_credential": "invalid"}), run, bridge)
+    assert denied.outcome == Outcome.DENY and not seen
+    answer = _ask(session, evidence, env, run, bridge)
+    assert answer.outcome == Outcome.ALLOW
+    assert seen == [["meeting notes confidential fragment"]]
+    baseline = retrieve(session, "meeting notes", zone="SG", embedder=embedder)
+    actual = retrieve(session, "meeting notes", zone="SG", embedder=bridge)
+    assert [hit.id for hit in actual] == [hit.id for hit in baseline]
+    assert [hit.score for hit in actual] == pytest.approx([hit.score for hit in baseline])
+    monkeypatch.setattr(ranking, "score_passages", lambda *args: [float("nan")])
+    with pytest.raises(ValueError, match="Invalid passage scores"):
+        retrieve(session, "meeting notes", zone="SG", embedder=bridge)
+
+
+def test_real_parser_keeps_section_floors_and_offsets(session, tmp_path):
+    pytest.importorskip("kognos.documents")
+    pytest.importorskip("docling")
+    from kognita.embedding import HashingEmbedder
+    from kognita.exceptions import KognitaError
+    from kognita.ingest import ingest
+    from kognita.models import KnowledgeItem
+    from kognita_kognos.ranking import parse_passages
+    from sqlmodel import select
+
+    path = tmp_path / "sections.html"
+    source = "<h1>Restricted annex</h1>\r\n<p>Restricted. ana@example.org</p>\r\n<h2>Public note</h2><p>Details</p>"
+    path.write_bytes(source.encode())
+    options = dict(zones=["SG"], embedder=KognosRanking(HashingEmbedder()), parser=parse_passages)
+    parent, child = ingest(session, path, **options)
+    assert parent.classification == child.classification
+    assert parent.classification in (Classification.C2, Classification.C3)
+    assert source[child.char_start:child.char_end] == "Public note</h2><p>Details"
+    assert child.section_path == ["Restricted annex", "Public note"]
+    path.write_text("<p hidden>secret</p><p>visible</p>")
+    with pytest.raises(KognitaError, match="Kognos"):
+        ingest(session, path, **options)
+    assert len(session.exec(select(KnowledgeItem)).all()) == 2
