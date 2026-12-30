@@ -74,7 +74,7 @@ def _change(session, agent, level, evidence, actor_id, action, payload):
     if level > old:
         from kognita.assurance.disclosures import require_packet
         from kognita.assurance.records import events
-        require_packet(events(session, agent.name), agent.owner_exec, candidate.deployment_hash, evidence.clock())
+        require_packet(events(session, agent.name, _verify_empty=True), agent.owner_exec, candidate.deployment_hash, evidence.clock())
     # A reduction cannot approve unrelated, unapproved behavior changes.
     evidence.emit(session, correlation_id=f"autonomy:{agent.name}",
                   event_type=EventType.POLICY_CHANGE, actor_type=(ActorType.SYSTEM if action == "AUTONOMY_STEP_DOWN" else ActorType.HUMAN),

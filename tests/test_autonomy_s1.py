@@ -469,3 +469,19 @@ def test_old_deployment_outcomes_cannot_promote_current_behavior(session, engine
     with pytest.raises(ValueError, match="S1-PROMOTION"):
         autonomy.promote(session, "agent", evidence=writer, actor_id="owner", validator="validator", now=NOW)
     assert agent.autonomy_level == 0
+
+
+def test_public_autonomy_preview_binds_target_level(session, engine):
+    from kognita.assurance.disclosures import configure_scope, Scope, Packet, OutputTest, record_packet, candidate_digest
+    agent, writer = _promotion_setup(session, engine)
+    _samples(session, engine, agent, NOW - timedelta(days=1))
+    scope = configure_scope(session, "agent", Scope(eu="provider", outputs=("text",),
+        classification_ref="review", australia="outside"), evidence=writer, actor_id="owner")
+    digest = candidate_digest(session, "agent", agent.tool_allowlist["_deployment"], actor_id="owner", target_level=1)
+    assert digest != agent.deployment_hash
+    at = writer.clock()
+    test = OutputTest(exception_ref="exception", safety_ref="verified", assessed_at=at, valid_until=at+timedelta(days=1))
+    record_packet(session, "agent", Packet(scope_event=scope, candidate_digest=digest,
+        tests={"text": test}), evidence=writer, actor_id="owner")
+    autonomy.promote(session, "agent", evidence=writer, actor_id="owner", validator="validator", now=NOW)
+    assert agent.deployment_hash == digest

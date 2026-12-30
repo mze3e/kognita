@@ -439,7 +439,23 @@ def _lead(session: Session, usecase_id: str, approver: str, now: datetime) -> No
         raise ValueError("MEMORY_KNOWLEDGE_LEAD")
 
 
-def _deployment_version(session, agent_name: str, usecase_id: str, evidence, approver: str, standard_id: str, standard_version: str) -> str:
+def standard_candidate_digest(session, proposal, *, actor_id):
+    """Preview the deployment for a pending standard without claiming it."""
+    from kognita.assurance.records import owner
+    verify_chain(session)
+    row, _ = _fresh(session, proposal, "institutional_standard")
+    change = row.change
+    name = change["agent_name"]
+    owner(session, name, actor_id)
+    standard = _standard_from(change["body"])
+    if standard.usecase_id != change["usecase_id"] or standard.superseded is not None:
+        raise ValueError("MEMORY_BINDING")
+    _reject_client_standard(session, standard)
+    return _standard_candidate(session, name, standard.usecase_id, standard.standard_id,
+                               standard.version, pending=standard)[2]
+
+
+def _standard_candidate(session, agent_name, usecase_id, standard_id, standard_version, pending=None):
     from kognita.registry import _deployment_hash, get
     agent = get(session, agent_name)
     if agent is None or not isinstance(agent.use_cases, list) or usecase_id not in agent.use_cases:
@@ -455,6 +471,8 @@ def _deployment_version(session, agent_name: str, usecase_id: str, evidence, app
             raise
         raise ValueError("MEMORY_VERSION") from None
     catalog = _catalog(session)
+    if pending is not None:
+        catalog.heads[(usecase_id, standard_id)] = pending
     items = []
     for usecase in agent.use_cases:
         for (owner, _ident), standard in sorted(catalog.heads.items()):
@@ -483,9 +501,14 @@ def _deployment_version(session, agent_name: str, usecase_id: str, evidence, app
     candidate = type(agent).model_validate(agent.model_dump())
     candidate.tool_allowlist = allow
     digest = _deployment_hash(candidate, deployment)
+    return agent, allow, digest
+
+
+def _deployment_version(session, agent_name: str, usecase_id: str, evidence, approver: str, standard_id: str, standard_version: str) -> str:
+    agent, allow, digest = _standard_candidate(session, agent_name, usecase_id, standard_id, standard_version)
     from kognita.assurance.disclosures import require_packet
     from kognita.assurance.records import events
-    require_packet(events(session, agent.name), agent.owner_exec, digest, evidence.clock())
+    require_packet(events(session, agent.name, _verify_empty=True), agent.owner_exec, digest, evidence.clock())
     agent.tool_allowlist = allow
     previous = agent.deployment_hash
     agent.deployment_hash = digest
@@ -497,7 +520,7 @@ def _deployment_version(session, agent_name: str, usecase_id: str, evidence, app
         payload={
             "action": "DEPLOYMENT_APPROVED", "agent": agent.name, "deployment_hash": digest,
             "previous_deployment_hash": previous, "standard_version": standard_version,
-            "memory_behavior": behavior, "citation": "S1-DEPLOYMENT",
+            "memory_behavior": allow["_deployment"]["memory_behavior"], "citation": "S1-DEPLOYMENT",
             "_identity": {**agent.model_dump(mode="json"), "deployment_hash": digest},
         },
     )
