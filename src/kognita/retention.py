@@ -7,7 +7,7 @@ removed. The chain stays verifiable because nothing already written is rewritten
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlmodel import Session, select
@@ -284,7 +284,7 @@ class RetentionStore:
             values = dict(digest=digest, use_case=use_case, correlation=correlation_id,
                           kind=kind, body=body)
             # Match the ORM even for whole seconds (including trailing zeros).
-            values["stamp"] = as_utc(at).replace(tzinfo=None).isoformat(" ", timespec="microseconds")
+            values["stamp"] = as_utc(at).astimezone(timezone.utc).replace(tzinfo=None).isoformat(" ", timespec="microseconds")
             connection.execute(_REFERENCE, values)
             connection.execute(_CONTENT, values)
             existing = session.identity_map.get(session.identity_key(RetainedReference, (digest, use_case)))
