@@ -1,6 +1,7 @@
 """Signed domain controls reach every real entry point without host glue per call."""
 import json
 import threading
+from dataclasses import replace
 from http.client import HTTPConnection
 
 import pytest
@@ -57,7 +58,6 @@ def _serve(server):
 
 
 def _held_tool(session, evidence, pack):
-    from dataclasses import replace
     from kognita.credentials import issue
     from kognita.tools import Run, ToolRegistry
     from test_approval_continuation import _tool
@@ -79,6 +79,9 @@ def _held_tool(session, evidence, pack):
 def test_gateway_http_applies_active_controls(session, evidence, engine, managed):
     from test_gateway_run_controls import PATH, _body, _setup
     gateway, backend, headers = _setup(session, evidence)
+    if hasattr(gateway.client, "standalone_http"):
+        # Where delegated calls need a governed run, this test uses the standalone listener.
+        gateway.client = replace(gateway.client, standalone_http=True)
     session.commit()
     with gateway._make_server("127.0.0.1", 0) as server:
         thread = _serve(server)
