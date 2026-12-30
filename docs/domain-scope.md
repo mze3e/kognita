@@ -17,8 +17,8 @@ packs. A declared domain that no active pack covers is refused with
 The scope checks are additive and cannot be removed by an evaluator overlay
 or an engagement callback. No active check means client-facing work fails.
 
-This is an opt-in Python host interface. Persistent activation, distribution
-discovery and automatic binding at every ingress are separate work.
+This is an opt-in Python host interface. To apply the managed set to every
+decision without per-call glue, see Automatic binding below.
 A digest comparison does not authenticate an approver. Do not use this
 interface to activate an unreviewed pack or reuse snapshots across calls.
 
@@ -28,7 +28,20 @@ Use a unique, stable KOGNITA_CONTROL_DEPLOYMENT per evidence store and a host-ow
 
 Call packs.activation.preview with the full intended name-to-content-hash map, host directories and an integer Unix expiry within one hour. Each operator should inspect both inventories, the named rules, facts and the actual files for each changed hash. Both independently sign the UTF-8 canonical_json of that exact preview. Call activate in a fresh transaction with the same inputs, a mapping of names to hex signatures and the evidence writer. Commit on success and roll back on error. Omission removes a pack. An empty map withdraws all controls. All changes require both signatures, including additions.
 
-Use active_domains on every managed snapshot and pass its complete result to bind_domains. Keep approved directories available by digest. Missing or changed data must stop the operation. This API does not automatically intercept ingress or replace legacy standalone policy administration. Use external evidence head checkpoints to detect database rollback or truncation. Chain verification alone cannot detect restoration of an older consistent database.
+Use active_domains on every managed snapshot and pass its complete result to bind_domains. Keep approved directories available by digest. Missing or changed data must stop the operation. Activation takes effect only in enrolled processes, and an unenrolled process refuses every decision while controls are active. This API does not replace legacy standalone policy administration. Use external evidence head checkpoints to detect database rollback or truncation. Chain verification alone cannot detect restoration of an older consistent database.
+
+## Automatic binding
+
+Call packs.ingress.enroll(engine, DomainIngress(...)) once per process before serving. Supply the approved pack roots, a resolve function, and the registered domains of each workload and system trigger. Every snapshot loaded on that engine then carries the signed active set, so the gateway, the MCP proxy, tools, retrieval and approval resume apply the same controls.
+
+resolve(clients, envelope) returns a ClientScope with the client's domains and trusted facts. The clients value holds the client of the live delegation and any client the call names. Take facts from host records, never from envelope arguments. A domains value of None selects every control.
+
+- A workload without a live credential is refused with DOMAIN-IDENTITY.
+- A changed pack, a failed resolver or an invalid result is refused with DOMAIN-UNAVAILABLE.
+- While any control is active, a process or engine that was not enrolled is refused with DOMAIN-UNBOUND. A restart therefore cannot drop controls in silence.
+- A resumed approval is checked again against the current set, facts and credential. A hold never keeps the earlier result.
+
+Enrollment cannot be replaced in a running process. Each decision reads the pack files again and verifies the evidence chain, so measure latency on the target store. Replay of past decisions does not apply current controls.
 
 ## Installed controls
 

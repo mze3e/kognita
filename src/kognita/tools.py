@@ -37,7 +37,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable, Mapping, Sequence
 
@@ -1296,6 +1296,9 @@ def continue_run(
             recheck.append(Check(check="S2-CREDENTIAL", citation="S2-CREDENTIAL",
                                  regime="INTERNAL", result=CheckResult.FAIL))
         snapshot = load_snapshot(session, as_of=at, _evidence=evidence, _agent_name=envelope.agent_name or "")
+        if snapshot._domains is not None:
+            # The secret is never retained. The held digest is matched to a live credential.
+            snapshot = replace(snapshot, _domains=snapshot._domains.resumed(digest))
         attributes = dict(evaluation.attributes)
         usecases = _governing_register(session, as_of=at)
         if payload.get("kind") in ("retrieval", "gateway"):
