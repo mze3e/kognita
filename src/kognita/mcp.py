@@ -202,7 +202,7 @@ class _AttributePack:
     still classifies free-text arguments and can only raise this value.
     """
 
-    def __init__(self, inner: Any, classification: str | None, fingerprints=()) -> None:
+    def __init__(self, inner: Any, classification: str | None, fingerprints=None) -> None:
         self._fingerprints = fingerprints
         self._inner = inner
         self._classification = classification
@@ -216,7 +216,7 @@ class _AttributePack:
         attrs = dict(self._inner.resolve_attributes(envelope, subjects) or {})
         attrs.pop("_signed_relationship", None)
         if self._fingerprints:
-            attrs["_signed_relationship"] = list(self._fingerprints)
+            attrs["_signed_relationship"] = dict(self._fingerprints)
         if self._classification:
             # The header is a floor: it may raise the pack's label, never lower it.
             packed = attrs.get("classification")
@@ -875,7 +875,7 @@ class McpProxy:
         from kognita.registry import get
         agent = get(session, agent_name) if agent_name else None
         permission = (agent.tool_allowlist or {}).get(envelope.tool, {}) if agent else {}
-        fingerprints = ()
+        fingerprints = None
         release = None
         if mount is not None and bare in ("propose", "apply_proposal"):
             from kognita._kognos import WriteRelease

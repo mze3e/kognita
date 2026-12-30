@@ -248,11 +248,29 @@ def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage
             delegation_id=did, run_id=run.id), _call("propose", args))
         assert refused.status == 403 and b"KOGNOS-WRITE" in refused.body
         from kognita.memory import Standard, propose_standard
-        for copied in (p["text"].upper(), p["title"], "Ｄiscuss juniper on Thursday"):
-            standard = Standard("practice", "1", NOW, None, ("policy",), copied, usecase_id="COLLABORATION")
+        from kognita.models import EvidenceEvent
+
+        def propose(content="Keep notes short", name="practice", refs=("policy",)):
+            propose_standard(session, Standard(name, "1", NOW, None, refs, content, usecase_id="COLLABORATION"),
+                evidence=evidence, correlation_id="standards", proposer_id="reviewer",
+                agent_name=agent.name, usecase_id="COLLABORATION", now=NOW)
+        text = p["text"]
+        for copied in (text.upper(), p["title"], "Ｄiscuss juniper on Thursday", f"\u201c{text}.\u201d",
+                       "Discuss, juniper; on (Thursday)!", "Díscuss juniper — on Thursday", f"Note: {text}",
+                       f"{p['title']} {text}", p["title"] + text, f"{text} and follow up", "*Meeting*",
+                       "About client 123", "Ask 1-2-3 first"):
             with pytest.raises(ValueError, match="MEMORY_CLIENT_CONTENT"):
-                propose_standard(session, standard, evidence=evidence, correlation_id="standards",
-                    proposer_id="reviewer", agent_name=agent.name, usecase_id="COLLABORATION", now=NOW)
+                propose(copied)
+        for name, refs in (("123", ("policy",)), ("client-123", ("policy",)), ("practice", ("note:123",)),
+                           ("discuss-juniper-on-thursday", ("policy",))):
+            with pytest.raises(ValueError, match="MEMORY_CLIENT_CONTENT"):
+                propose(name=name, refs=refs)
+        # An everyday title is not a client's when it names a standard or a source.
+        propose(name="Meeting", refs=("meeting", "Meeting:2"))
+        propose("Send an agenda before every meeting", name="agenda")
+        records = [row.payload["attributes"]["_signed_relationship"] for row in session.exec(select(EvidenceEvent))
+                   if "_signed_relationship" in (row.payload.get("attributes") or {})]
+        assert records and text not in str(records) and "juniper" not in str(records)
         assert not list(root.rglob("*.md"))
         return
     assert call()["outcome"] == "DENY"
