@@ -1227,6 +1227,12 @@ class Gateway:
                 403, {"error": "run is not bound to this client" if unbound else "run not found"}
             )
 
+        if governed and run is None and self.run is None:
+            from kognita.models import _RunScope
+            if bound_run is None or self._store(lambda: session.get(
+                    _RunScope, bound_run.id, populate_existing=True)) is None:
+                return _json_response(403, {"error": "a host-bound run is required"})
+
         domain = envelope
         if envelope.subject_type == "model":
             domain = replace(envelope, subject_type=None, subject_id=None)
