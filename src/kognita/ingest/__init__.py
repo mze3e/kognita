@@ -99,6 +99,11 @@ def ingest(
     decided: list[tuple[Passage, Any, str]] = []
     by_path: dict[tuple[str, ...], Classification] = {}
     preamble_label: Classification | None = None
+    # HTML document furniture may occur after the final heading.
+    # Decide its floor before admitting even the first passage.
+    context = dict.fromkeys(text for p in passages for text in p.document_context if text.strip())
+    floor = max((classify_section(text, classifier=chosen)[0] for text in context),
+                default=None, key=classification_rank)
     for passage in passages:
         parent = None
         parent_section = ""
@@ -115,6 +120,8 @@ def ingest(
             preamble=None if is_preamble else preamble_label,
             classifier=chosen,
         )
+        if floor is not None and classification_rank(floor) > classification_rank(label):
+            label, rule = floor, f"Document header or footer classification floor {floor.value}"
         if not rule.strip():
             raise KognitaError(
                 "section classification produced no rule; ingestion indexes nothing"

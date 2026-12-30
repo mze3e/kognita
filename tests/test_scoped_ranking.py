@@ -22,10 +22,10 @@ def test_optional_ranker_sees_only_the_authorized_snapshot(session, evidence, mo
     session.flush()
     seen = []
     original = ranking.score_passages
-    def observe(query, vector, passages):
+    def observe(query, vector, passages, **kwargs):
         rows = list(passages)
         seen.append([body for _, body, _ in rows])
-        return original(query, vector, rows)
+        return original(query, vector, rows, **kwargs)
     monkeypatch.setattr(ranking, "score_passages", observe)
     bridge = KognosRanking(embedder)
     from dataclasses import replace
@@ -38,7 +38,7 @@ def test_optional_ranker_sees_only_the_authorized_snapshot(session, evidence, mo
     actual = retrieve(session, "meeting notes", zone="SG", embedder=bridge)
     assert [hit.id for hit in actual] == [hit.id for hit in baseline]
     assert [hit.score for hit in actual] == pytest.approx([hit.score for hit in baseline])
-    monkeypatch.setattr(ranking, "score_passages", lambda *args: [float("nan")])
+    monkeypatch.setattr(ranking, "score_passages", lambda *args, **kwargs: [float("nan")])
     with pytest.raises(ValueError, match="Invalid passage scores"):
         retrieve(session, "meeting notes", zone="SG", embedder=bridge)
 
@@ -83,7 +83,7 @@ def test_scoring_failure_and_explicit_index_are_evidenced(session, evidence, mon
     assert retrieve(session, "meeting notes", **options)
     item.embedding = None
     session.flush()
-    monkeypatch.setattr(ranking, "score_passages", lambda *args: [])
+    monkeypatch.setattr(ranking, "score_passages", lambda *args, **kwargs: [])
     with pytest.raises(ValueError, match="Invalid passage scores"):
         retrieve(session, "meeting notes", **options)
     retrieve(session, "meeting notes", index=NumpyVectorIndex(), **options)
@@ -108,3 +108,34 @@ def test_preamble_enforces_floor_and_empty_parser_fails(session, tmp_path):
     for parser in (parse_passages, None):
         intro, limits = ingest(session, path, parser=parser, **options)
         assert intro.classification == limits.classification == Classification.C3
+
+
+def test_exact_legacy_scores_and_ties_across_batch_shapes():
+    pytest.importorskip("kognos.ranking")
+    import numpy as np
+    from kognita.embedding import HashingEmbedder, to_bytes, lexical_overlap
+    from kognita.vectors import NumpyVectorIndex
+    bridge = KognosRanking(HashingEmbedder())
+    rng = np.random.default_rng(42)
+    for dimension in (7, 64, 129):
+        for size in (1, 2, 3, 13, 32, 101):
+            query = rng.normal(size=dimension).tolist()
+            blobs = [to_bytes(rng.normal(size=dimension).tolist()) for _ in range(size)]
+            blobs.extend([blobs[0], None, to_bytes([0.] * dimension)])
+            rows = [("meeting", "minutes", blob) for blob in blobs]
+            legacy = dict(NumpyVectorIndex().search(query, list(enumerate(blobs)), top_k=len(rows)))
+            expected = [.6 * legacy.get(i, 0.) + .4 * lexical_overlap("meeting notes", "meeting minutes")
+                        for i in range(len(rows))]
+            assert bridge.score_authorized_passages("meeting notes", query, rows) == expected
+
+
+def test_document_footer_applies_before_any_index_write(session, tmp_path):
+    pytest.importorskip("kognos.documents")
+    pytest.importorskip("docling")
+    from kognita.embedding import HashingEmbedder
+    from kognita.ingest import ingest
+    from kognita_kognos.ranking import parse_passages
+    path = tmp_path / "qualifier.html"
+    path.write_text("<h1>A</h1><p>Public</p><h1>B</h1><p>More</p><footer>RESTRICTED</footer>")
+    items = ingest(session, path, zones=["SG"], embedder=HashingEmbedder(), parser=parse_passages)
+    assert [item.classification for item in items] == [Classification.C3, Classification.C3]

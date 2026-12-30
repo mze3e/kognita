@@ -29,11 +29,11 @@ class KognosRanking:
         from kognos.ranking import score_passages
         rows = list(passages)
         try:
-            return score_passages(query, vector, rows)
+            return score_passages(query, vector, rows, numpy_compat=True)
         except ValueError:
             # Legacy stores may contain broken float32 blobs. Keep lexical
             # retrieval for those rows. Invalid query embeddings still fail.
-            return score_passages(query, vector, rows, damaged="lexical")
+            return score_passages(query, vector, rows, damaged="lexical", numpy_compat=True)
 
 
 def parse_passages(path, *, document):
@@ -47,5 +47,5 @@ def parse_passages(path, *, document):
         sections = parse_document(path, document=document)
     except DocumentError as exc:
         raise KognitaError("Kognos could not verify document sections") from exc
-    return [Passage(item.text, SectionLocator(**asdict(item.locator)), item.level)
+    return [Passage(item.text, SectionLocator(**asdict(item.locator)), item.level, item.document_context)
             for item in sections]
