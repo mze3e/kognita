@@ -480,8 +480,13 @@ def _deployment_version(session, agent_name: str, usecase_id: str, evidence, app
     deployment["memory_behavior"] = behavior
     deployment = json.loads(canonical_json(deployment))
     allow = {**(agent.tool_allowlist or {}), "_deployment": deployment}
+    candidate = type(agent).model_validate(agent.model_dump())
+    candidate.tool_allowlist = allow
+    digest = _deployment_hash(candidate, deployment)
+    from kognita.assurance.disclosures import require_packet
+    from kognita.assurance.records import events
+    require_packet(events(session, agent.name), agent.owner_exec, digest, evidence.clock())
     agent.tool_allowlist = allow
-    digest = _deployment_hash(agent, deployment)
     previous = agent.deployment_hash
     agent.deployment_hash = digest
     session.add(agent)

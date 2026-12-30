@@ -247,10 +247,13 @@ def check_activation(session, agent, *, now=None):
         raise ValueError(', '.join(failed))
 
 
-def check_update(session, agent, candidate, deployment, digest):
+def check_update(session, agent, candidate, deployment, digest, *, at=None):
     """Require candidate-bound evaluation and a current owner update packet."""
     rows = events(session, agent.name)
     p = policy_from(rows)
+    from .disclosures import require_packet
+    from kognita.models import utcnow
+    require_packet(rows, candidate.owner_exec, digest, at or utcnow())
     if p is None or not p.update_required or agent.deployment_hash == digest:
         return
     packet = latest(rows, 'UPDATE')
