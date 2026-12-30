@@ -94,3 +94,28 @@ def export_snapshot(session, destination, *, embedder):
         finally:
             result.close()
     return store.build(rows())
+
+
+def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=None, use_case=""):
+    """Compare the default consumer's ordered results offline for one serving scope.
+
+    Run on a stationary copy with the same deterministic local embedder.
+    Return only counts. A mismatch stops the check at its one-based position.
+    """
+    from kognita.retrieval import retrieve
+
+    if isinstance(queries, (str, bytes)):
+        raise ValueError("Expected a collection of queries")
+    counts = []
+    for number, query in enumerate(queries, start=1):
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError(f"Invalid parity query {number}")
+        scope = dict(zone=zone, ceiling=ceiling, use_case=use_case)
+        expected = retrieve(session, query, embedder=reader.embedder, **scope)
+        actual = retrieve(session, query, embedder=reader, **scope)
+        if expected != actual:
+            raise ValueError(f"Retrieval mismatch at query {number}")
+        counts.append(len(actual))
+    if not counts or not any(counts):
+        raise ValueError("Include at least one matching query for this scope")
+    return tuple(counts)

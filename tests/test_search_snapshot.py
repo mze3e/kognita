@@ -65,3 +65,23 @@ def test_real_import_preserves_citations_and_rollback(session, tmp_path):
         export_snapshot(session, bad, embedder=HashingEmbedder(32))
     assert not bad.exists()
     assert retrieve(session, "limit", zone="SG", embedder=model) == expected
+
+
+def test_consumer_rehearsal_checks_order_and_scope(session, tmp_path):
+    from kognita_kognos.ranking import check_parity
+
+    model = HashingEmbedder()
+    for i in range(70):
+        index_item(session, title="minutes", body=f"agenda item {i % 7}", zones=["SG"],
+                   embedder=model, source_label=f"source {i}")
+    session.commit()
+    path = tmp_path / "parity.sqlite"
+    assert export_snapshot(session, path, embedder=model) == 70
+    reader = SnapshotRanking(model, str(path))
+    queries = [f"agenda item {i}" for i in range(7)] + ["minutes", "item", "agenda"]
+    counts = check_parity(session, reader, queries, zone="SG")
+    assert len(counts) == 10 and all(counts)
+    with pytest.raises(ValueError, match="matching query"):
+        check_parity(session, reader, ["minutes"], zone="GB")
+    with pytest.raises(ValueError, match="collection"):
+        check_parity(session, reader, "minutes", zone="SG")

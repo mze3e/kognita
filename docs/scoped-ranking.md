@@ -61,3 +61,24 @@ To roll back, select the previous compatible generation or the original
 embedder explicitly. Retire old copies under the same deletion policy as
 the source. Use the live store for corpora requiring immediate erasure
 across copies until deployment automation includes snapshot retirement.
+
+### Rehearse the consumer switch
+
+Kognita's native import and search are temporary compatibility paths. Keep
+the same `KnowledgeItem` IDs, source records and `index_item` calls during
+the migration. Run the following on a fixed offline copy for each serving
+scope with the same deterministic local embedder.
+
+```python
+from kognita_kognos.ranking import check_parity
+
+counts = check_parity(session, reader, ["daily limit", "monthly limit"], zone="SG")
+```
+
+This compares the default top results in order, including scores as displayed,
+source details and location fields. Include representative queries with hits.
+An empty scope cannot demonstrate parity. A mismatch stops the rehearsal.
+The helper runs retrieval twice. Do not use it to serve requests, or with
+a paid provider. Applications with custom indexes or nondefault cutoffs
+need their own comparison using those settings. Keep the original reader
+until each consumer passes its own checks.
