@@ -175,12 +175,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kognos
-          ref: 5aa7052f44c6f5cd1b6f702520f88336fcdf717e
+          ref: 109e5d28a76c5725f58359ad191bd9dc621791be
           path: kognos
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kontexa
-          ref: a110c4feee17206ca2d1ada6ff6bc48006dac457
+          ref: 508a7680c197bab222de10e84dccdfe18e29f041
           path: kontexa
       - uses: actions/setup-node@v4
         with:
