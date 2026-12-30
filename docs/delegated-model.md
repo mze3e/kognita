@@ -24,6 +24,8 @@ the delegation's persistent budget. Provider redirects are refused.
 
 A separate legacy deployment may explicitly set
 `ClientConfiguration(standalone_http=True, ...)`. It cannot create runs
-or accept the governed protocol. Use separate authority stores and
+or accept the governed protocol. A delegation that already has a run is
+refused without that run on every listener, so a second listener on the
+same store cannot continue past a paused or spent budget. Use separate authority stores and
 credentials for standalone deployments. The Python session and injected
 run interfaces are trusted host APIs and must never be caller-controlled.
