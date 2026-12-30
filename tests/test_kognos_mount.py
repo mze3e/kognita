@@ -525,7 +525,7 @@ const url = 'http://' + host;
 const dispatcher = new GovernedToolDispatcher({proxyUrl: url});
 const tools = registerKognosTools(dispatcher, {proxyUrl: url + '/mcp', delegationId, allowWrites: true,
   profile: {workspaceRoot: process.cwd(), allowedHosts: [host], allowedSchemes: ['http:'], allowPrivateNetwork: true}});
-const gateway = new KognitaGatewayClient({gatewayUrl: url});
+const gateway = new KognitaGatewayClient({gatewayUrl: url, delegationId});
 gateway.complete = async ({messages}) => {
   const message = messages.length ? {role:'assistant', content:'done'} : {role:'assistant',
     tool_calls:[{id:'write',function:{name:'apply_proposal',arguments:JSON.stringify(args)}}]};
