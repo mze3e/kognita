@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, codex/4a-kognos-proxy]
 
 jobs:
   test:
@@ -175,12 +175,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kognos
-          ref: 99533f6627e48eab61cd43e6d948fce76cb49ea2
+          ref: e54d27cb2f2c4358c76246a597f8af7c6f857a95
           path: kognos
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kontexa
-          ref: d9d823d8b559f209e336c1294892b0fc69f62049
+          ref: 3317a6d838d8d195ba34890590b13ef11a9542a5
           path: kontexa
       - uses: actions/setup-node@v4
         with:
@@ -195,5 +195,5 @@ jobs:
           uv pip install --reinstall --no-deps dist/*.whl
           .venv/bin/python -c "import kognita_kognos as a; assert 'site-packages' in a.__file__"
           .venv/bin/python -c "import kognos, kognita_kognos"
-          .venv/bin/python -m pytest -q tests/test_kognos_mount.py tests/test_mount_safety.py
+          .venv/bin/python -m pytest -q tests/test_kognos_mount.py tests/test_mount_safety.py tests/test_gateway_contract.py
           .venv/bin/import-linter lint

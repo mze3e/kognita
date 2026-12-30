@@ -751,6 +751,43 @@ def _annotate_endpoint(response: GatewayResponse, flagged: bool) -> GatewayRespo
     return replace(response, headers=headers)
 
 
+def _governed_reply(session, response):
+    """Only persisted gateway decisions may attest a non-streaming completion."""
+    from kognita.models import Approval, EvidenceEvent, as_utc
+    from sqlmodel import select
+
+    evaluation = response.evaluation
+    if evaluation is None or not evaluation.decision_id:
+        raise _EvidenceStoreUnavailable("no recorded model decision")
+    event_id = session.exec(select(EvidenceEvent.id).where(
+        EvidenceEvent.correlation_id == evaluation.request_id,
+        EvidenceEvent.event_type == EventType.POLICY_DECISION,
+    ).order_by(EvidenceEvent.sequence.desc()).limit(1)).first()
+    citations = list(dict.fromkeys(c.citation for c in evaluation.basis() if c.citation))
+    if not event_id or not citations:
+        raise _EvidenceStoreUnavailable("missing decision evidence")
+    refs = dict(decisionId=str(evaluation.decision_id), evidenceId=str(event_id),
+                outcome=evaluation.outcome.value, citations=citations)
+    if evaluation.approval_required:
+        approval = session.exec(select(Approval).where(
+            Approval.decision_id == evaluation.decision_id,
+            Approval.envelope_hash == evaluation.envelope_hash,
+        )).one()
+        refs.update(approvalId=str(approval.id), expiresAt=as_utc(approval.expires_at).isoformat())
+    try:
+        payload = json.loads(response.body)
+    except (ValueError, UnicodeError):
+        payload = None
+    if not isinstance(payload, dict):
+        return _json_response(502, {"error": "expected a JSON model response"})
+    # Never trust references supplied by a model provider.
+    for key in ("decisionId", "evidenceId", "approvalId", "citations"):
+        payload.pop(key, None)
+    payload["governance"] = refs
+    return replace(response, body=json.dumps(payload).encode(),
+                   headers={**response.headers, "x-kognita-governance": "required"})
+
+
 def _denied(evaluation: Evaluation) -> GatewayResponse:
     return _json_response(
         403,
@@ -1082,6 +1119,7 @@ class Gateway:
         _model_retry: bool = False,
     ) -> GatewayResponse:
         headers = _headers(raw_headers)
+        governed = headers.get("x-kognita-governance") == "required"
         if method.upper() != "POST":
             return _json_response(405, {"error": "the gateway only proxies model calls"})
         try:
@@ -1250,6 +1288,8 @@ class Gateway:
         received = False
 
         def finish(response: GatewayResponse) -> GatewayResponse:
+            if governed and response.status in (200, 403) and response.evaluation is not None:
+                response = self._store(lambda: _governed_reply(session, response))
             if received:
                 delivery = {
                     "_delivered": response.response_classifier is not None,
@@ -1417,7 +1457,7 @@ class Gateway:
                         )
                     )
             except _EvidenceStoreUnavailable:
-                if not self._is_degraded(purpose):
+                if governed or not self._is_degraded(purpose):
                     raise
                 self._abandon(session)
                 self._enqueue(
@@ -1446,7 +1486,7 @@ class Gateway:
                 consumed = True
                 self._store(lambda: _save_run(session, bound_run))
         except _EvidenceStoreUnavailable:
-            if not self._is_degraded(purpose):
+            if governed or not self._is_degraded(purpose):
                 raise
             self._abandon(session)
             classification = _degraded_label(
