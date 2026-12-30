@@ -90,10 +90,16 @@ def _nullable_utc_column() -> Column:
 
 
 def as_utc(value: datetime | None) -> datetime | None:
-    """Attach UTC to a naive datetime read back from a backend that dropped it."""
+    """The same instant in UTC. A naive datetime is one a backend stripped of UTC.
+
+    Hashes and day limits are taken from the result, so an offset the author
+    wrote must not survive: the stored row comes back in UTC.
+    """
     if value is None:
         return None
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 def in_force(session: Any, model: type[Any], at: datetime) -> list[Any]:

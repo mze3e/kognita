@@ -31,9 +31,14 @@ def _radius(body):
     return BlastRadius.model_validate(body)
 
 
+def _usage_start(at):
+    """The UTC midnight that opens the day ``at`` falls in."""
+    return as_utc(at).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 def _load_usage(session, agents, at):
     result = {}
-    start = as_utc(at).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = _usage_start(at)
     start = min(start, as_utc(at) - timedelta(hours=1))
     for name, agent in agents.items():
         if agent.blast_radius is None:

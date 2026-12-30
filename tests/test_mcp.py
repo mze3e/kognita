@@ -521,7 +521,7 @@ def test_default_actor_context_supplies_the_agent_name(session, evidence):
     assert len(upstream.calls) == 1
 
 
-def test_evidence_store_failure_refuses_without_backend_call(session, engine):
+def test_evidence_store_failure_refuses_without_backend_call(session, engine, caplog):
     _register(session)
     session.commit()
     upstream = _Upstream()
@@ -538,6 +538,9 @@ def test_evidence_store_failure_refuses_without_backend_call(session, engine):
     assert upstream.calls == []
     assert json.loads(response.body)["error"]["message"] == "evidence store unavailable"
     assert session.exec(select(GovernanceDecision)).all() == []
+    # The operator's log says that it happened and what kind of failure it was, without the call.
+    assert "503 evidence store unavailable: " in caplog.text
+    assert SECRET not in caplog.text
     assert all(
         event.event_type is EventType.POLICY_CHANGE
         for event in session.exec(select(EvidenceEvent)).all()
