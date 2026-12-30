@@ -191,3 +191,47 @@ def test_run_open_refuses_revoked_or_paused(session, evidence):
     session.flush()
     assert start().status == 403
     assert not backend.calls
+
+
+@pytest.mark.parametrize("action", ["grant", "reject"])
+def test_human_model_decision_is_signed_and_bound(session, evidence, monkeypatch, action):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from kognita.canonical import canonical_json
+    from test_approval_continuation import _hold
+    gateway, backend, headers = _setup(session, evidence)
+    headers.update(principal="alice", purpose="COLLABORATION")
+    headers["x-kognita-governance"] = "required"
+    rid = json.loads(gateway.handle("POST", "/v1/runs", headers, b"{}", session=session).body)["runId"]
+    headers["run_id"] = rid
+    _hold(session, "model_call")
+
+    def call():
+        return gateway.handle("POST", PATH, headers, _body("hello"), session=session)
+
+    aid = json.loads(call().body)["governance"]["approvalId"]
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setenv("KOGNITA_APPROVER_KEYS", json.dumps({
+        actor: key.public_key().public_bytes_raw().hex() for actor in ("bob", "Alice", "dossier-agent")}))
+
+    def decide(verb, checkpoint="current", actor="bob", auth=None, tamper=False):
+        request = dict(action=verb, actor=actor, approvalId=aid, runId=rid, checkpoint=checkpoint)
+        signed = canonical_json({"domain": "kognita.model-approval", **request}).encode()
+        request["signature"] = key.sign(signed).hex()
+        if tamper:
+            request["action"] = "grant"
+        return gateway.handle("POST", "/v1/model-approvals", auth or {}, json.dumps(request).encode(), session=session)
+
+    assert decide("read", auth=headers).status == 403
+    assert decide("read", actor="Alice").status == 403
+    assert decide("read", actor="dossier-agent").status == 403
+    checkpoint = json.loads(decide("read").body)["checkpoint"]
+    assert json.loads(call().body)["governance"]["approvalId"] == aid
+    assert json.loads(decide("read").body)["checkpoint"] == checkpoint
+    assert decide("reject", checkpoint, tamper=True).status == 403
+    assert decide(action, "wrong").status == 403
+    assert decide(action, checkpoint).status == 200
+    assert decide(action, checkpoint).status == 403
+    assert not backend.calls
+    assert call().status == (200 if action == "grant" else 403)
+    assert call().status == 403
+    assert len(backend.calls) == int(action == "grant")

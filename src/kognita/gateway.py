@@ -1106,6 +1106,70 @@ class Gateway:
         except Exception as exc:
             raise _EvidenceStoreUnavailable(str(exc)) from exc
 
+    def _model_approval(self, session, headers, request):
+        """The agent cannot decide. A human signs the action and exact checkpoint."""
+        from kognita.approvals import grant, reject, _verify_human
+        from kognita.models import Approval, RunRecord
+        from kognita.tools import _load_continuation
+        from kognita.vocabulary import ApprovalStatus
+        from kognita.canonical import canonical_json
+
+        refused = _json_response(403, {"error": "approval unavailable"})
+        fields = {"action", "actor", "approvalId", "runId", "checkpoint", "signature"}
+        if (not isinstance(request, dict) or set(request) != fields or
+                not all(isinstance(v, str) and v and v == v.strip() for v in request.values())
+                or any(k in headers for k in ("agent_name", "agent_credential", "delegation_id"))
+                or request["action"] not in ("read", "grant", "reject")
+                or not request["approvalId"].isascii() or not request["approvalId"].isdigit()
+                or len(request["approvalId"]) > 18):
+            return refused
+        run = session.get(RunRecord, request["runId"], populate_existing=True)
+        if not run or not run.continuation_hash:
+            return refused
+        payload = _load_continuation(session, run.continuation_hash)
+        aid = int(request["approvalId"])
+        if (canonical_hash(payload) != run.continuation_hash or payload.get("kind") != "gateway"
+                or payload.get("_gateway_binding") != _gateway_binding(self)
+                or payload.get("approval_id") != aid or aid not in run.approvals_pending
+                or payload["_gateway_headers"].get("x-kognita-governance") != "required"
+                or payload["_gateway_headers"].get("run_id") != run.id):
+            return refused
+        approval = session.get(Approval, aid, populate_existing=True)
+        if (not approval or approval.decision_id != payload["decision_id"]
+                or approval.envelope_hash != payload["envelope_hash"] or approval.confirmation_status is not None):
+            return refused
+        signed = {k: request[k] for k in fields if k != "signature"}
+        challenge = canonical_json({"domain": "kognita.model-approval", **signed}).encode()
+        actor = request["actor"]
+        try:
+            _verify_human(session, approval, actor, request["signature"], challenge)
+            if request["action"] == "read":
+                if request["checkpoint"] != "current":
+                    return refused
+                envelope = payload["envelope"]
+                return _json_response(200, dict(checkpoint=run.continuation_hash,
+                    status=approval.status.value, decisionId=str(approval.decision_id),
+                    requester=approval.requester_id, model=envelope.get("subject_id"),
+                    purpose=envelope.get("purpose"), expiresAt=approval.expires_at.isoformat()))
+            if request["checkpoint"] != run.continuation_hash or approval.status != ApprovalStatus.PENDING:
+                return refused
+            from sqlalchemy import update
+            claimed = session.execute(update(Approval).where(
+                Approval.id == aid, Approval.status == ApprovalStatus.PENDING,
+                Approval.envelope_hash == approval.envelope_hash,
+            ).values(status=ApprovalStatus.PENDING).execution_options(synchronize_session=False))
+            if claimed.rowcount != 1:
+                return refused
+            session.refresh(run)
+            if run.continuation_hash != request["checkpoint"]:
+                return refused
+            decide = grant if request["action"] == "grant" else reject
+            decide(session, approval, approver_name=actor, evidence=self.evidence,
+                   correlation_id=payload["request_id"], now=self.evidence.clock())
+            return _json_response(200, {"status": approval.status.value})
+        except ApprovalError:
+            return refused
+
     def _open_run(self, session, headers):
         from uuid import uuid5, NAMESPACE_URL
         from sqlalchemy import update
@@ -1173,6 +1237,11 @@ class Gateway:
             payload = json.loads(body.decode("utf-8")) if body else None
         except (UnicodeDecodeError, json.JSONDecodeError):
             return _json_response(400, {"error": "request body is not JSON"})
+        if path == "/v1/model-approvals":
+            def resolve():
+                with session.begin_nested():
+                    return self._model_approval(session, headers, payload)
+            return self._store(resolve)
         if path == "/v1/runs":
             if (not governed or payload != {} or self.run or run or _held
                     or "run_id" in headers or "system_trigger" in headers):
@@ -1244,6 +1313,8 @@ class Gateway:
         # syntax (queries, escapes, traversal, duplicate slashes) fails closed.
         path = path if path.startswith("/") else f"/{path}"
         arguments["_model_path"] = path
+        if governed and headers.get("run_id"):
+            arguments["_governed_run"] = headers["run_id"]
         if path not in _MODEL_PATHS:
             identity_checks.append(Check(
                 check="S5-MODEL-ENDPOINT", citation="S5-MODEL-ENDPOINT",
@@ -1497,6 +1568,8 @@ class Gateway:
                 if evaluation.outcome is Outcome.HUMAN_APPROVAL and bound_run is not None:
                     from kognita.tools import _checkpoint, _approval_for_decision
                     approval = _approval_for_decision(session, evaluation.decision_id or 0)
+                    if governed and approval.id in bound_run.approvals_pending:
+                        return finish(_denied(evaluation))
                     self._store(lambda: _checkpoint(session, bound_run,
                         envelope=envelope, evaluation=evaluation, approval_id=approval.id,
                         evidence=self.evidence, kind="gateway", pack=self.pack,

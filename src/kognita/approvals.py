@@ -377,12 +377,19 @@ def approval_challenge(approval, actor):
 
 def _verify_mounted_approver(session, approval, name, signature):
     from kognita.models import GovernanceDecision
-    from kognita.memory import _same_person
     decision = session.get(GovernanceDecision, approval.decision_id)
     if not decision or not any(c.get("check") == "KOGNOS-WRITE" and c.get("result") == "pass"
                                for c in decision.checks):
         return
-    from kognita.models import Agent
+    _verify_human(session, approval, name, signature, approval_challenge(approval, name))
+
+
+def _verify_human(session, approval, name, signature, challenge):
+    from kognita.models import Agent, GovernanceDecision
+    from kognita.memory import _same_person
+    decision = session.get(GovernanceDecision, approval.decision_id)
+    if not decision:
+        raise ApprovalError("APPROVAL-IDENTITY: missing decision")
     if any(_same_person(name, agent) for agent in session.exec(select(Agent.name))):
         raise ApprovalError("APPROVAL-IDENTITY: an agent cannot approve")
     if any(_same_person(name, actor or "") for actor in
@@ -395,7 +402,7 @@ def _verify_mounted_approver(session, approval, name, signature):
         keys = json.loads(os.environ["KOGNITA_APPROVER_KEYS"])
         _, _, public = _crypto()
         public.from_public_bytes(bytes.fromhex(keys[name])).verify(
-            bytes.fromhex(signature), approval_challenge(approval, name))
+            bytes.fromhex(signature), challenge)
     except Exception as exc:
         raise ApprovalError("APPROVAL-IDENTITY: authenticated signature required") from exc
 

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, develop]
   pull_request:
-    branches: [main, codex/4a-kognos-proxy, codex/model-governance]
+    branches: [main, codex/4a-kognos-proxy, codex/model-governance, codex/delegated-runs]
 
 jobs:
   test:
