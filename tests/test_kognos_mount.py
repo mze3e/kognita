@@ -147,7 +147,7 @@ console.log(JSON.stringify(outcome));
             thread.join()
 
 
-def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage=False, level=3, race=False, uncertain=False):
+def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage=False, level=3, race=False, uncertain=False, parallel=False):
     from datetime import timedelta
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from sqlmodel import select
@@ -167,6 +167,8 @@ def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage
     agent.tool_allowlist = {**agent.tool_allowlist, "propose": dict(verb="draft", required_level=level,
         permissions=["draft"], system="fixture", client_data=True),
         "get_context_pack": dict(agent.tool_allowlist["read_note"])}
+    if parallel:
+        agent.tool_allowlist["whoami"] = dict(agent.tool_allowlist["read_note"])
     agent.tool_allowlist = {**agent.tool_allowlist, "apply_proposal": dict(agent.tool_allowlist["propose"])}
     approve_deployment(session, agent.name, deployment=agent.tool_allowlist["_deployment"],
                        evidence=evidence, actor_id=agent.owner_exec)
@@ -317,6 +319,45 @@ def test_signed_write(session, evidence, engine, tmp_path, runtime=False, outage
     else:
         assert apply()["outcome"] == "HUMAN_APPROVAL"
         approve_application()
+        if parallel:
+            import threading
+            import urllib.request
+            from concurrent.futures import ThreadPoolExecutor
+            from kognita.models import EvidenceEvent, _PendingAction
+            barrier = threading.Barrier(5)
+            with proxy._make_server("127.0.0.1", 0) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                def invoke(name):
+                    request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/mcp",
+                        _call(name, application if name == "apply_proposal" else {}),
+                        headers=dict(agent_name="dossier-agent", agent_credential=credential,
+                                     delegation_id=did, run_id=run.id))
+                    barrier.wait(timeout=10)
+                    with urllib.request.urlopen(request, timeout=25) as reply:
+                        return json.load(reply)
+                try:
+                    with ThreadPoolExecutor(5) as pool:
+                        replies = list(pool.map(invoke, ["apply_proposal"] + ["whoami"] * 4))
+                    assert all("result" in reply for reply in replies)
+                finally:
+                    server.shutdown()
+                    thread.join(5)
+            from kognita.evidence import verify_chain
+            assert verify_chain(session) > 0
+            events = session.exec(select(EvidenceEvent)).all()
+            ids = [e.correlation_id for e in events if e.payload.get("action") == "_action_pending"
+                   and e.payload.get("name") == "apply_proposal"]
+            assert len(ids) == 1
+            assert [e.payload.get("outcome") for e in events if e.correlation_id == ids[0]
+                    and e.payload.get("tool") == "apply_proposal" and e.payload.get("citation") == "S6C-IN-FLIGHT"] == ["completed"]
+            assert [e.payload["_settlement"] for e in events if e.correlation_id == ids[0]
+                    and e.payload.get("action") == "_action_finished"] == ["completed"]
+            assert not session.exec(select(_PendingAction)).all()
+            session.commit()
+            assert apply()["outcome"] == "DENY"
+            assert len(list(root.rglob("*.md"))) == 1
+            return
         if uncertain:
             from kognita import mcp
             original = mcp._begin_mounted_write
@@ -484,7 +525,7 @@ const url = 'http://' + host;
 const dispatcher = new GovernedToolDispatcher({proxyUrl: url});
 const tools = registerKognosTools(dispatcher, {proxyUrl: url + '/mcp', delegationId, allowWrites: true,
   profile: {workspaceRoot: process.cwd(), allowedHosts: [host], allowedSchemes: ['http:'], allowPrivateNetwork: true}});
-const gateway = new KognitaGatewayClient({gatewayUrl: url});
+const gateway = new KognitaGatewayClient({gatewayUrl: url, delegationId});
 gateway.complete = async ({messages}) => {
   const message = messages.length ? {role:'assistant', content:'done'} : {role:'assistant',
     tool_calls:[{id:'write',function:{name:'apply_proposal',arguments:JSON.stringify(args)}}]};
@@ -511,27 +552,34 @@ const next = again.checkpoint.checkpointId;
 const result = await runtime.resumeFromCheckpoint(next, 'retry', {workloadToken:context.workloadToken});
 console.log(result.status, (await store.get(next)).status);
 """], cwd=checkout, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
-                proc.stdin.write(json.dumps(dict(port=http.server_port, delegationId=did, args=args,
-                    clock=int(now.timestamp()*1000), context=dict(agentId="dossier-agent", principalId="alice",
-                    purpose="COLLABORATION", runId=run.id, workloadToken=credential))) + "\n")
-                proc.stdin.flush()
-                assert proc.stdout.readline().strip() == "suspended"
-                approve()
-                def retry():
-                    proc.stdin.write("retry\n")
-                    proc.stdin.flush()
-                    return proc.stdout.readline().strip()
-                assert retry() in ("pending", "approved")
-                set_open(root, True)
+                deadline = threading.Timer(45, proc.kill)
+                deadline.start()
                 try:
+                    proc.stdin.write(json.dumps(dict(port=http.server_port, delegationId=did, args=args,
+                        clock=int(now.timestamp()*1000), context=dict(agentId="dossier-agent", principalId="alice",
+                        purpose="COLLABORATION", runId=run.id, workloadToken=credential))) + "\n")
+                    proc.stdin.flush()
+                    assert proc.stdout.readline().strip() == "suspended"
+                    approve()
+                    def retry():
+                        proc.stdin.write("retry\n")
+                        proc.stdin.flush()
+                        return proc.stdout.readline().strip()
                     assert retry() in ("pending", "approved")
-                    assert not list(root.rglob("*.md"))
+                    set_open(root, True)
+                    try:
+                        assert retry() in ("pending", "approved")
+                        assert not list(root.rglob("*.md"))
+                    finally:
+                        set_open(root, False)
+                    assert retry() == "suspended"
+                    approve()
+                    out, _ = proc.communicate("retry\n", timeout=25)
+                    assert proc.returncode == 0 and out.strip() == "finished resumed"
                 finally:
-                    set_open(root, False)
-                assert retry() == "suspended"
-                approve()
-                out, _ = proc.communicate("retry\n", timeout=25)
-                assert proc.returncode == 0 and out.strip() == "finished resumed"
+                    deadline.cancel()
+                    if proc.poll() is None:
+                        proc.kill()
         finally:
             http.shutdown()
             thread.join(5)
@@ -558,3 +606,15 @@ def test_pending_race(tmp_path):
 
 def test_uncertain_commit_stays_spent(session, evidence, engine, tmp_path):
     test_signed_write(session, evidence, engine, tmp_path, uncertain=True)
+
+
+def test_parallel_http_write(tmp_path):
+    from conftest import NOW
+    from kognita.db import make_engine, create_all
+    from kognita.evidence import EvidenceWriter
+    from sqlmodel import Session
+    engine = make_engine(tmp_path / "race.sqlite")
+    create_all(engine)
+    with Session(engine) as session:
+        test_signed_write(session, EvidenceWriter(engine, clock=lambda: NOW), engine, tmp_path, parallel=True)
+    engine.dispose()
