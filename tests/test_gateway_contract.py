@@ -45,25 +45,6 @@ def test_attestation_uses_last_event_and_refuses_empty_basis(session, evidence):
         _governed_reply(session, replace(result, evaluation=replace(result.evaluation, checks=())))
 
 
-def test_reopen_never_resets_expired_or_exhausted_budget(session, evidence):
-    from datetime import timedelta
-    from kognita.models import RunRecord
-    gateway, backend, headers = _setup(session, evidence)
-    headers.update(principal="alice", purpose="COLLABORATION")
-    headers["x-kognita-governance"] = "required"
-    def start():
-        return gateway.handle("POST", "/v1/runs", headers, b"{}", session=session)
-    run = session.get(RunRecord, json.loads(start().body)["runId"])
-    run.calls_used = run.max_calls
-    session.flush()
-    assert start().status == 403
-    run.calls_used = 0
-    run.started_at = evidence.clock() - timedelta(hours=2)
-    session.flush()
-    assert start().status == 403
-    assert not backend.calls and len(session.exec(select(RunRecord)).all()) == 1
-
-
 def test_model_references_are_from_the_recorded_decision(session, evidence):
     gateway, backend, headers = _setup(session, evidence)
     headers["x-kognita-governance"] = "required"
@@ -87,6 +68,25 @@ def test_model_references_are_from_the_recorded_decision(session, evidence):
         assert refs["evidenceId"] == str(latest.id)
     assert len(backend.calls) == 1
     assert "agent_credential" not in backend.calls[0]["headers"]
+
+
+def test_reopen_never_resets_expired_or_exhausted_budget(session, evidence):
+    from datetime import timedelta
+    from kognita.models import RunRecord
+    gateway, backend, headers = _setup(session, evidence)
+    headers.update(principal="alice", purpose="COLLABORATION")
+    headers["x-kognita-governance"] = "required"
+    def start():
+        return gateway.handle("POST", "/v1/runs", headers, b"{}", session=session)
+    run = session.get(RunRecord, json.loads(start().body)["runId"])
+    run.calls_used = run.max_calls
+    session.flush()
+    assert start().status == 403
+    run.calls_used = 0
+    run.started_at = evidence.clock() - timedelta(hours=2)
+    session.flush()
+    assert start().status == 403
+    assert not backend.calls and len(session.exec(select(RunRecord)).all()) == 1
 
 
 def test_held_model_exposes_only_its_approval(session, evidence):
