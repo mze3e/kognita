@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The standards check also compares signed relationship submissions retained in approval checkpoints. It can miss embedded client IDs shorter than 3 characters and text shorter than 12 characters. Check the provenance of copied material before approving a standard.
+
 - The PWM ontology, shapes, examples, profiles and specification are relicensed from CC BY-SA 4.0 to MIT, matching Kognita and FIBO (author decision, 6 Dec 2026). The license IRI in the Turtle headers is now `https://opensource.org/licenses/MIT`, and the ontology header carries a `dcterms:rights` note that versions published before 6 Dec 2026 were released under CC BY-SA 4.0. No version change. The EVOLVE reference record keeps its own CC BY-SA 4.0 license.
 
 ### Added
