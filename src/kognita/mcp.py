@@ -282,6 +282,14 @@ def _actor_from_config(value: Any) -> ClientConfiguration:
     )
 
 
+def _distinct_backend_credentials(servers):
+    import os
+    tokens = [os.environ.get(server.credential_env) for server in servers
+              if server.credential_env is not None]
+    if len(tokens) != len(set(tokens)):
+        raise ConfigError("Each authenticated backend requires a distinct credential")
+
+
 def _servers_from_config(value: Any, *, mount_factory=None) -> tuple[BackendServer, ...]:
     if not isinstance(value, list) or not value:
         raise ConfigError("servers must name one or more backend servers")
@@ -320,6 +328,7 @@ def _servers_from_config(value: Any, *, mount_factory=None) -> tuple[BackendServ
                             and parsed.hostname in {"127.0.0.1", "::1"}))):
                 raise ConfigError("Invalid authenticated MCP backend configuration")
         servers.append(BackendServer(name=name, url=url, credential_env=key))
+    _distinct_backend_credentials(servers)
     return tuple(servers)
 
 
@@ -513,6 +522,7 @@ class McpProxy:
                 _servers_from_config([dict(name=server.name, url=server.url, credential_env=server.credential_env)])
         self.engine = engine
         self.evidence = _FailClosedEvidence(evidence)
+        _distinct_backend_credentials(servers)
         self.servers = tuple(servers)
         self._by_name = {server.name: server for server in self.servers}
         self.client = client
@@ -1177,6 +1187,9 @@ class McpProxy:
             import os
             import re
             token = os.environ.get(server.credential_env, "")
+            if any(other is not server and other.credential_env and
+                   os.environ.get(other.credential_env) == token for other in self.servers):
+                raise _BackendUnavailable("Shared MCP authentication")
             if method != "tools/call" or not state.get("identity") or not re.fullmatch("[a-f0-9]{64}", token):
                 raise _BackendUnavailable("Missing MCP authentication")
             params = {**params, "_meta": {"kognita": state["identity"]}}
