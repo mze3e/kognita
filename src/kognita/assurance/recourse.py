@@ -3,6 +3,7 @@
 The institution retains the sensitive records and signed packets. The chain
 binds their digests and the exact trust roots used at verification time.
 """
+from datetime import timedelta
 from typing import Annotated, Literal
 
 from pydantic import Field, AwareDatetime, StringConstraints
@@ -20,6 +21,7 @@ Digest = Annotated[str, StringConstraints(pattern=r'^[a-f0-9]{64}$', max_length=
 
 class Handoff(Record):
     """Owner-bound external references and role-specific verification keys."""
+    client_digest: Digest
     complaint: Digest
     interaction_id: str
     decision_sequence: int
@@ -27,9 +29,7 @@ class Handoff(Record):
     model: Digest
     approver: Digest
     reviewer: str
-    reviewer_key: str
     system: str
-    system_key: str
 
 
 class Review(Record):
@@ -38,6 +38,7 @@ class Review(Record):
     issued_at: AwareDatetime
     expires_at: AwareDatetime
     handoff_hash: Digest
+    client_digest: Digest
     complaintOf: Digest
     complaintResolution: Literal['corrected', 'overridden']
     reviewedAt: AwareDatetime
@@ -51,6 +52,7 @@ class Disposition(Record):
     issued_at: AwareDatetime
     expires_at: AwareDatetime
     review_hash: Digest
+    client_digest: Digest
     complaintOf: Digest
     complaintResolution: Literal['corrected', 'overridden']
     reviewedAt: AwareDatetime
@@ -65,27 +67,66 @@ def _locked_rows(session, name, actor_id):
     return events(session, name, _verify_empty=True)
 
 
+def _enrolled(session, name, actor, case, principal):
+    """The host enrolls both roles outside the workload administration API."""
+    import json
+    import os
+    from kognita.signing import _crypto, _key_id
+    forbidden = [actor, principal, *session.exec(select(Agent.name)).all()]
+    if (_same_person(case.reviewer, case.system) or any(
+            not role.strip() or any(_same_person(role, item) for item in forbidden)
+            for role in (case.reviewer, case.system))):
+        raise ValueError('independent reviewer and case system required')
+    try:
+        policy = json.loads(os.environ["KOGNITA_RECOURSE_KEYS"])[name]
+        keys = (policy["reviewers"][case.reviewer], policy["systems"][case.system])
+        serialization, _, public = _crypto()
+        loaded = [serialization.load_pem_public_key(key.encode()) for key in keys]
+        if not all(isinstance(key, public) for key in loaded) or _key_id(loaded[0]) == _key_id(loaded[1]):
+            raise ValueError('duplicate or unsupported role key')
+        return keys
+    except Exception as exc:
+        raise ValueError('independent institutional enrollment required') from exc
+
+
+def _original(session, name, case):
+    decision = session.exec(select(EvidenceEvent).where(
+        EvidenceEvent.sequence == case.decision_sequence,
+        EvidenceEvent.event_type == EventType.POLICY_DECISION)).one_or_none()
+    interaction = session.get(Interaction, case.interaction_id, populate_existing=True)
+    if (not decision or decision.payload['envelope']['agent_name'] != name
+            or not interaction or not interaction.client_id.strip()
+            or canonical_hash(interaction.client_id) != case.client_digest
+            or not session.exec(select(InteractionLink).where(
+                InteractionLink.interaction_id == case.interaction_id,
+                InteractionLink.correlation_id == decision.correlation_id)).first()):
+        raise ValueError('unlinked decision')
+    envelope = decision.payload['envelope']
+    ref = envelope.get('delegation_id')
+    issued = session.exec(select(EvidenceEvent).where(
+        EvidenceEvent.event_type == EventType.POLICY_CHANGE,
+        EvidenceEvent.correlation_id == f'authority:{ref}',
+        EvidenceEvent.sequence < decision.sequence)).all()
+    if not ref or not any(
+            event.payload.get('action') == 'DELEGATION_ISSUED'
+            and event.payload.get('grantee') == name
+            and event.payload['body'].get('human') == envelope['principal']
+            and event.payload['body'].get('client') == interaction.client_id
+            for event in issued):
+        raise ValueError('unlinked client')
+    return decision
+
+
 def handoff(session, name, case: Handoff, *, actor_id, evidence):
     """Register one owner-authorized case against a verified original decision."""
     rows = _locked_rows(session, name, actor_id)
     if any(r.payload['action'] == 'CASE_HANDOFF' and
            r.payload['body']['case']['complaint'] == case.complaint for r in rows):
         raise ValueError('already registered complaint')
-    decision = session.exec(select(EvidenceEvent).where(
-        EvidenceEvent.sequence == case.decision_sequence,
-        EvidenceEvent.event_type == EventType.POLICY_DECISION)).one_or_none()
-    if (not decision or decision.payload['envelope']['agent_name'] != name
-            or not session.get(Interaction, case.interaction_id)
-            or not session.exec(select(InteractionLink).where(
-                InteractionLink.interaction_id == case.interaction_id,
-                InteractionLink.correlation_id == decision.correlation_id)).first()):
-        raise ValueError('unlinked decision')
-    if (not case.reviewer.strip() or not case.system.strip()
-            or any(_same_person(case.reviewer, other) for other in (
-                actor_id, case.system, decision.payload['envelope']['principal'],
-                *session.exec(select(Agent.name)).all()))):
-        raise ValueError('independent reviewer required')
+    decision = _original(session, name, case)
+    keys = _enrolled(session, name, actor_id, case, decision.payload['envelope']['principal'])
     return emit(session, evidence, name, 'CASE_HANDOFF', {
+        'trust_digest': canonical_hash(list(keys)),
         'case': case.model_dump(mode='json'), 'decision_hash': decision.event_hash,
     }, actor_id=actor_id)
 
@@ -106,9 +147,17 @@ def resolve(session, name, review, disposition, *, actor_id, evidence):
     if not row or row.actor_id != actor_id:
         raise ValueError('unknown handoff or changed owner')
     case = Handoff.model_validate(row.payload['body']['case'])
-    human = verify_record(review, Review, {case.reviewer: case.reviewer_key}, at)
-    system = verify_record(disposition, Disposition, {case.system: case.system_key}, at)
-    if (any(_same_person(case.reviewer, agent) for agent in session.exec(select(Agent.name)).all())
+    decision = _original(session, name, case)
+    keys = _enrolled(session, name, actor_id, case, decision.payload['envelope']['principal'])
+    if (row.payload['body']['trust_digest'] != canonical_hash(list(keys))
+            or row.payload['body']['decision_hash'] != decision.event_hash
+            or decision.sequence >= row.sequence):
+        raise ValueError('changed enrollment or decision')
+    human = verify_record(review, Review, {case.reviewer: keys[0]}, at)
+    system = verify_record(disposition, Disposition, {case.system: keys[1]}, at)
+    if (human.client_digest != case.client_digest or system.client_digest != case.client_digest
+            or any(packet.expires_at - packet.issued_at > timedelta(days=30)
+                   for packet in (human, system))
             or review['document']['key_id'] == disposition['document']['key_id']
             or system.review_hash != canonical_hash(review)
             or system.complaintOf != case.complaint or human.complaintOf != case.complaint

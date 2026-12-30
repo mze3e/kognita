@@ -24,8 +24,15 @@ These are proposed conformance cases. At implementation, execute them against th
 
 The authenticated administration boundary calls `kognita.assurance.recourse.handoff`
 and commits the returned event before review. It supplies the existing interaction,
-decision sequence, opaque SHA-256 references and the institution's enrolled reviewer
-and case-system public keys. The institution must authenticate both roles and verify
+decision sequence, role identifiers and opaque SHA-256 references.
+An independent host administrator sets `KOGNITA_RECOURSE_KEYS` outside owner
+control. Its JSON maps each workload name to separate `reviewers` and `systems`
+maps from exact role identity to Ed25519 public PEM. Both role keys are pinned
+at handoff. Changed enrollment requires institutional investigation. Restrict
+process configuration and database access to trusted administrators.
+The handoff and both signed packets carry `client_digest`, the canonical hash
+of the client ID on the linked interaction and original delegation. Treat this
+digest as sensitive. Each signed window is limited to 30 days. The institution must authenticate both roles and verify
 authority, actual channel access and the referenced material. A reference alone
 cannot establish that a model generated the communication or that it was delivered.
 
