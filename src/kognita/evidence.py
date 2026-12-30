@@ -210,7 +210,16 @@ class EvidenceWriter:
         if self.redact_payload is not None:
             body = self.redact_payload(event_type, body)
 
-        _postgres = session.get_bind().dialect.name == "postgresql"
+        bind = session.get_bind()
+        _postgres = bind.dialect.name == "postgresql"
+        if bind.dialect.name == "sqlite" and bind.engine.url.database not in (None, "", ":memory:"):
+            # File-backed writers must reserve SQLite before reading the chain
+            # tip or taking the process lock. Fleet admission already owns this
+            # reservation. A zero-row UPDATE starts a write transaction without
+            # modifying evidence or running any row triggers.
+            session.connection().exec_driver_sql(
+                "UPDATE evidence_events SET sequence = sequence WHERE 0"
+            )
         # A process lock must not block a transaction that already owns the
         # database lock from appending another event before committing.
         with _nullcontext() if _postgres else self._lock:
