@@ -1,7 +1,7 @@
 name: Scoped search and import
 on:
   pull_request:
-    branches: [main, codex/4a-kognos-proxy]
+    branches: [main, codex/4a-kognos-proxy, codex/4b-scoped-ranking]
 permissions:
   contents: read
 jobs:
