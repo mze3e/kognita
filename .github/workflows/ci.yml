@@ -180,7 +180,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kontexa
-          ref: be6a0bc0dd83398ca3fb52eace3168e69700c614
+          ref: 176609fadffe3f3df8b46cbfa062ea5c0e35dcf6
           path: kontexa
       - uses: actions/setup-node@v4
         with:

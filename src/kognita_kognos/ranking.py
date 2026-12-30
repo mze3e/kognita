@@ -23,9 +23,17 @@ class KognosRanking:
     def embed_many(self, texts):
         return self.embedder.embed_many(texts)
 
+    scorer_name = "kognos.hybrid"
+
     def score_authorized_passages(self, query, vector, passages):
         from kognos.ranking import score_passages
-        return score_passages(query, vector, passages)
+        rows = list(passages)
+        try:
+            return score_passages(query, vector, rows)
+        except ValueError:
+            # Legacy stores may contain broken float32 blobs. Keep lexical
+            # retrieval for those rows. Invalid query embeddings still fail.
+            return score_passages(query, vector, rows, damaged="lexical")
 
 
 def parse_passages(path, *, document):

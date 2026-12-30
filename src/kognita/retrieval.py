@@ -236,31 +236,41 @@ def retrieve(
     hits: list[Retrieved] = []
     ranked: list[tuple[KnowledgeItem, float]] = []
     selected: list[tuple[KnowledgeItem, float, bool]] = []
+    scorer = getattr(embedder, "score_authorized_passages", None) if index is None else None
+    scorer_name = (getattr(embedder, "scorer_name", "custom") if callable(scorer)
+                   else getattr(index, "name", "custom") if index is not None else "numpy")
     if candidates:
-        query_vector = embedder.embed(query)
-        scorer = getattr(embedder, "score_authorized_passages", None) if index is None else None
-        if callable(scorer):
-            # The scorer can only see the already filtered snapshot. It
-            # returns numbers, never source identities or replacement text.
-            import math
-            scores = list(scorer(query, query_vector, (
-                (item.title, item.body, item.embedding) for item in candidates)))
-            if len(scores) != len(candidates) or any(
-                    type(value) not in (int, float) or not math.isfinite(value) for value in scores):
-                raise ValueError("Invalid passage scores")
-        else:
-            vector_index = index or NumpyVectorIndex()
-            scored = vector_index.search(
-                query_vector,
-                [(item, item.embedding) for item in candidates],
-                top_k=len(candidates),
-            )
-            semantic_by_id = {id(item): score for item, score in scored}
-            scores = [
-                SEMANTIC_WEIGHT * semantic_by_id.get(id(item), 0.0)
-                + LEXICAL_WEIGHT * lexical_overlap(query, f"{item.title} {item.body}")
-                for item in candidates
-            ]
+        try:
+            query_vector = embedder.embed(query)
+            if callable(scorer):
+                # The scorer can only see the already filtered snapshot. It
+                # returns numbers, never source identities or replacement text.
+                import math
+                scores = list(scorer(query, query_vector, (
+                    (item.title, item.body, item.embedding) for item in candidates)))
+                if len(scores) != len(candidates) or any(
+                        type(value) not in (int, float) or not math.isfinite(value) for value in scores):
+                    raise ValueError("Invalid passage scores")
+            else:
+                vector_index = index if index is not None else NumpyVectorIndex()
+                scored = vector_index.search(
+                    query_vector,
+                    [(item, item.embedding) for item in candidates],
+                    top_k=len(candidates),
+                )
+                semantic_by_id = {id(item): score for item, score in scored}
+                scores = [
+                    SEMANTIC_WEIGHT * semantic_by_id.get(id(item), 0.0)
+                    + LEXICAL_WEIGHT * lexical_overlap(query, f"{item.title} {item.body}")
+                    for item in candidates
+                ]
+        except Exception:
+            if evidence is not None:
+                evidence.emit(session, correlation_id=correlation_id, event_type=EventType.RETRIEVAL,
+                    actor_type=actor_type, actor_id=actor_id, classification=Classification.C1,
+                    payload={"scorer": scorer_name, "outcome": "SCORING_FAILED", "returned_ids": [],
+                             "candidate_count": len(candidates)})
+            raise
         for item, score in zip(candidates, scores):
             if score >= min_score:
                 ranked.append((item, score))
@@ -343,6 +353,7 @@ def retrieve(
                 "items": items,
                 "top_score": hits[0].score if hits else 0.0,
                 "embedder": embedder.model,
+                "scorer": scorer_name,
             },
         )
     if run is not None and hits:

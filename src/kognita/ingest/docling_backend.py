@@ -173,14 +173,15 @@ def _flat_heading_level(block: ParsedBlock) -> ParsedBlock:
     return block
 
 
-def tree_from_document(document: Any) -> ParsedBlock:
+def tree_from_document(document: Any, *, html=False) -> ParsedBlock:
     """Copy a Docling document into Kognita's tree.
 
     Parent links are kept when they already nest headings. A flat reading
     order is nested from heading levels instead.
     """
     nodes: list[tuple[str, str, ParsedBlock]] = []
-    for entry in document.iterate_items():
+    options = {"included_content_layers": {"body", "furniture"}} if html else {}
+    for entry in document.iterate_items(**options):
         item = entry[0] if isinstance(entry, tuple) else entry
         block = block_from_item(item)
         if block is None:
@@ -214,7 +215,7 @@ def convert_path(path: Path) -> ParsedBlock:
         raise KognitaError(
             "document conversion returned no document; ingestion indexes nothing"
         )
-    return tree_from_document(document)
+    return tree_from_document(document, html=suffix in {".html", ".htm"})
 
 
 __all__ = [

@@ -66,3 +66,45 @@ def test_real_parser_keeps_section_floors_and_offsets(session, tmp_path):
     with pytest.raises(KognitaError, match="Kognos"):
         ingest(session, path, **options)
     assert len(session.exec(select(KnowledgeItem)).all()) == 2
+
+
+def test_scoring_failure_and_explicit_index_are_evidenced(session, evidence, monkeypatch):
+    from sqlmodel import select
+    from kognita.models import KnowledgeItem, EvidenceEvent
+    from kognita.vocabulary import EventType
+    from kognita.vectors import NumpyVectorIndex
+    from array import array
+    ranking = pytest.importorskip("kognos.ranking")
+    bridge = KognosRanking(_index(session))
+    item = session.exec(select(KnowledgeItem)).one()
+    item.embedding = array("f", [float("nan")] * bridge.dimension).tobytes()
+    session.flush()
+    options = dict(zone="SG", embedder=bridge, evidence=evidence, correlation_id="scores")
+    assert retrieve(session, "meeting notes", **options)
+    item.embedding = None
+    session.flush()
+    monkeypatch.setattr(ranking, "score_passages", lambda *args: [])
+    with pytest.raises(ValueError, match="Invalid passage scores"):
+        retrieve(session, "meeting notes", **options)
+    retrieve(session, "meeting notes", index=NumpyVectorIndex(), **options)
+    events = session.exec(select(EvidenceEvent).where(EvidenceEvent.event_type == EventType.RETRIEVAL)
+                          .order_by(EvidenceEvent.sequence)).all()
+    assert [r.payload["scorer"] for r in events] == ["kognos.hybrid", "kognos.hybrid", "numpy"]
+    assert events[1].payload["outcome"] == "SCORING_FAILED"
+
+
+def test_preamble_enforces_floor_and_empty_parser_fails(session, tmp_path):
+    pytest.importorskip("kognos.documents")
+    pytest.importorskip("docling")
+    from kognita.embedding import HashingEmbedder
+    from kognita.exceptions import KognitaError
+    from kognita.ingest import ingest
+    from kognita_kognos.ranking import parse_passages
+    path = tmp_path / "preamble.html"
+    path.write_text("<p>Restricted. ana@example.org</p><h1>Limits</h1><p>SGD 500</p>")
+    options = dict(zones=["SG"], embedder=HashingEmbedder())
+    with pytest.raises(KognitaError, match="No passages"):
+        ingest(session, path, parser=lambda *a, **kw: [], **options)
+    for parser in (parse_passages, None):
+        intro, limits = ingest(session, path, parser=parser, **options)
+        assert intro.classification == limits.classification == Classification.C3

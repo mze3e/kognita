@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kognos
-          ref: fa433ea0cf3e25b9ee86bd85f79dc58401cd0c22
+          ref: af1d3a7c145cab52e9b1fdcc97878b522e8b4dfc
           path: kognos
       - uses: astral-sh/setup-uv@v6
       - working-directory: kognita
