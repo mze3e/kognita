@@ -205,6 +205,16 @@ class Pack:
     rule_overlays: tuple[Mapping[str, Evaluator], ...] = ()
     clock: Callable[[], datetime] = _utc_now
 
+    def __post_init__(self):
+        """A control pack may restrict the built-in verification audiences."""
+        from kognita.verification import _DEFAULT_AUDIENCES, _normalize_map
+        for rule in self.policies.rules:
+            if rule.rule_type == "CONTENT_POLICY" and "validator_audiences" in rule.rule:
+                proposed = _normalize_map(rule.rule["validator_audiences"])
+                if any(not allowed.issubset(_DEFAULT_AUDIENCES[status])
+                       for status, allowed in proposed.items()):
+                    raise PackError(f"{self.name}: {rule.id} would widen claim audiences")
+
     @property
     def policy_dir(self) -> Path:
         return self.root / "policy"
