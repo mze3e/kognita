@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kontexa
-          ref: 23b43f62b5e4812d2d9820580b83ca2d9c19ee20
+          ref: 72bbcea8492e4f8ffd88c30a493d32057be04099
           path: kontexa
       - uses: actions/setup-node@v4
         with:
