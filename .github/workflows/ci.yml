@@ -180,7 +180,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kontexa
-          ref: a110c4feee17206ca2d1ada6ff6bc48006dac457
+          ref: 3077839c596fd16573f52118df920f25578738e6
           path: kontexa
       - uses: actions/setup-node@v4
         with:
@@ -195,5 +195,5 @@ jobs:
           uv pip install --reinstall --no-deps dist/*.whl
           .venv/bin/python -c "import kognita_kognos as a; assert 'site-packages' in a.__file__"
           .venv/bin/python -c "import kognos, kognita_kognos"
-          .venv/bin/python -m pytest -q tests/test_kognos_mount.py tests/test_mount_safety.py tests/test_gateway_contract.py tests/test_authenticated_mcp.py
+          .venv/bin/python -m pytest -q tests/test_kognos_mount.py tests/test_mount_safety.py tests/test_gateway_contract.py tests/test_authenticated_mcp.py tests/test_proxy_files.py
           .venv/bin/import-linter lint
