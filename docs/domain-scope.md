@@ -3,7 +3,7 @@
 Use `kognita.packs.scope.read_domain(root, expect=...)` to inspect a pinned
 copy of a control pack. Set `ontology` in pack.toml and declare each rule
 input under `[facts]` as string, boolean or integer. The initial subset
-supports attribute lists and required boolean flags. A domain pack cannot
+supports attribute lists, required boolean flags and principal equality. A domain pack cannot
 provide client records, product records or evaluators. Ordinary pack
 loading refuses scoped controls to prevent loss of their restrictions.
 
@@ -48,3 +48,16 @@ Enrollment cannot be replaced in a running process. Each decision reads the pack
 Declare an entry point in the kognita.control_packs group, for example clinical = "example.controls.clinical". The value names a dotted data directory relative to the distribution root. Include pack.toml and listed YAML data there in the wheel. Do not put Python files, symlinks or client and product fixtures in that directory. Only unpacked installations with distribution metadata and a file inventory are supported.
 
 packs.discovery.installed_controls returns the root and observed digest for each candidate. It never loads the entry point. Independently verify the package source, review the actual bytes and pin the approved digest. Discovery alone grants no authority. Install packages only in a trusted environment since Python installation and interpreter startup can themselves execute code.
+
+## Assignment checks
+
+A pack can use the existing `PRINCIPAL_EQUALITY` rule with `equals` set to
+one fact declared as a string. The host resolves that fact for this decision.
+For example, the bundled banking rule names `relationship_manager`. An
+unrelated pack can name `assigned_editor` without a loader change. Missing
+assignments fail the comparison. The decision still includes existing checks.
+
+The bundled banking scenarios continue to use the original fixture loader.
+The compatible rule format lets operators evaluate a data-only projection
+before a package migration. It does not activate a second policy or change
+the bundled pack's digest.

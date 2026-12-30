@@ -106,3 +106,27 @@ def test_read_only_snapshot_uses_declared_facts_and_refuses_legacy_activation(tm
         read_domain(directory, expect=digest)
     with pytest.raises(PackError, match="Undeclared"):
         read_domain(directory, expect=content_hash(read_pack_files(directory)))
+
+
+@pytest.mark.parametrize("fact", ["relationship_manager", "assigned_editor"])
+def test_pack_names_assignment_fact(tmp_path, session, fact):
+    from pathlib import Path
+    from kognita.packs.catalog import content_hash, read_pack_files
+    from kognita.packs.scope import read_domain
+
+    shipped = (Path(__file__).parents[1] / "src/kognita/packs/data/private-banking"
+               / "policy/relationship-manager.yaml").read_text()
+    _pack_dir(tmp_path, "assignment", {"relationship-manager": "unused"})
+    root = tmp_path / "user/assignment"
+    (root / "policy/relationship-manager.yaml").write_text(shipped.replace("relationship_manager", fact))
+    meta = root / "pack.toml"
+    meta.write_text(meta.read_text() + f'ontology = "assignment"\n[facts]\n{fact} = "string"\n')
+    domain = read_domain(root, expect=content_hash(read_pack_files(root)))
+    for facts, expected in [({fact: "alice"}, CheckResult.PASS), ({fact: "bob"}, CheckResult.FAIL),
+                            ({}, CheckResult.FAIL), ({fact: 1}, CheckResult.FAIL)]:
+        bound = bind_domains(PolicySnapshot(), session, [domain], client_domains=["assignment"],
+                             trigger_domains=[["assignment"]], facts=facts)
+        assert controls(bound) == {"DOMAIN:relationship-manager": expected}
+    meta.write_text(meta.read_text().replace('"string"', '"boolean"'))
+    with pytest.raises(PackError, match="mistyped"):
+        read_domain(root, expect=content_hash(read_pack_files(root)))
