@@ -135,6 +135,90 @@ def test_a_file_edited_during_the_load_is_not_overwritten(policy, monkeypatch, c
     assert not (directory / "archive").exists()
 
 
+@pytest.mark.parametrize("at", ["before", "after"])
+def test_an_edit_near_a_failed_load_is_kept(policy, monkeypatch, at):
+    """Someone edits a file, and adds one, before the read ends or after this load wrote."""
+    directory, db, change = policy
+    mine = RULE.format(allowed="JP")
+
+    def edit():
+        (directory / "region.yaml").write_text(mine)
+        (directory / "notes.yaml").write_text("rules: []")
+
+    if at == "before":
+        real = cli.read_change
+        monkeypatch.setattr(cli, "read_change", lambda path: edit() or real(path))
+        assert apply(policy) != 0
+    else:
+        from sqlmodel import Session
+
+        def fail(self):
+            edit()
+            raise RuntimeError("commit failed")
+        monkeypatch.setattr(Session, "commit", fail)
+        with pytest.raises(RuntimeError, match="commit failed"):
+            apply(policy)
+        monkeypatch.undo()
+    assert (directory / "region.yaml").read_text() == mine
+    assert (directory / "notes.yaml").exists()
+    assert not (directory / "archive").exists()
+    assert allowed(db) == ["SG"]
+
+
+def test_a_single_policy_file_with_any_name_is_put_back(policy, monkeypatch):
+    from sqlmodel import Session
+    directory, db, change = policy
+    single = directory / "current.policy"
+    (directory / "region.yaml").rename(single)
+    single.chmod(0o640)
+    before = tree(directory)
+
+    def fail(self):
+        raise RuntimeError("commit failed")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(Session, "commit", fail)
+        with pytest.raises(RuntimeError, match="commit failed"):
+            apply((single, db, change))
+    assert tree(directory) == before
+    assert apply((single, db, change)) == 0
+    assert "HK" in single.read_text() and single.stat().st_mode & 0o777 == 0o640
+    assert not [p for p in directory.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_an_output_error_after_the_commit_keeps_the_new_files(policy, monkeypatch):
+    directory, db, _ = policy
+    monkeypatch.setattr(cli, "rule_owners", lambda *a, **k: {"region": "some-pack"})
+
+    def closed(*args, **kwargs):
+        raise BrokenPipeError("stdout")
+
+    monkeypatch.setattr("builtins.print", closed)
+    with pytest.raises(BrokenPipeError):
+        apply(policy)
+    monkeypatch.undo()
+    assert allowed(db) == ["SG", "HK"]
+    assert "HK" in (directory / "region.yaml").read_text()
+    assert (directory / "archive").is_dir()
+
+
+@pytest.mark.parametrize("limit, window, inside", [
+    ("per_hour", timedelta(hours=1), False), ("per_minute", timedelta(minutes=1), False),
+    ("max_daily_actions", timedelta(hours=1), True),
+])
+def test_a_rolling_window_that_opens_at_midnight_excludes_that_instant(limit, window, inside):
+    from types import SimpleNamespace
+    from kognita._limits import _checks
+    from kognita.envelope import Envelope
+    midnight = datetime(2026, 3, 2, tzinfo=timezone.utc)
+    radius = {"execution_authority": "execute", limit: 1}
+    snapshot = SimpleNamespace(agents={"a": SimpleNamespace(name="a", tool_allowlist={}, blast_radius=radius)},
+                               _usage={"a": ((midnight, (), 0, "earlier", False),)})
+    checks = _checks(Envelope(principal="p", purpose="x", tool="t", agent_name="a"), snapshot, midnight + window)
+    name = {"per_hour": "S4-PER-HOUR", "per_minute": "S4-PER-MINUTE", "max_daily_actions": "S4-DAILY-ACTIONS"}[limit]
+    assert [c.result.value for c in checks if c.check == name] == (["fail"] if inside else ["pass"])
+
+
 def test_one_instant_has_one_hash_before_and_after_it_is_stored(tmp_path):
     singapore = timezone(timedelta(hours=8))
     start = datetime(2026, 1, 1, tzinfo=singapore)

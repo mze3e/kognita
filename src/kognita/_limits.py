@@ -84,11 +84,12 @@ def _checks(env, snapshot, at, *, _exclude=None):
     rows = tuple(r for r in (rows or ()) if r[3] != _exclude)
     at = as_utc(at)
     day = at.replace(hour=0, minute=0, second=0, microsecond=0)
-    for rule, limit, start in [('S4-PER-MINUTE', b.per_minute, at-timedelta(minutes=1)),
-                               ('S4-PER-HOUR', b.per_hour, at-timedelta(hours=1)),
-                               ('S4-DAILY-ACTIONS', b.max_daily_actions, day)]:
+    for rule, limit, start, included in [('S4-PER-MINUTE', b.per_minute, at-timedelta(minutes=1), False),
+                               ('S4-PER-HOUR', b.per_hour, at-timedelta(hours=1), False),
+                               ('S4-DAILY-ACTIONS', b.max_daily_actions, day, True)]:
         if limit is not None:
-            gate(rule, sum(start < t <= at if start != day else day <= t <= at for t, _, _, _, _ in rows) < limit)
+            # A day starts at its midnight. A rolling window excludes the instant it opens.
+            gate(rule, sum((start <= t if included else start < t) and t <= at for t, _, _, _, _ in rows) < limit)
     if b.max_daily_transactions is not None:
         gate('S4-DAILY-TRANSACTIONS', verb != 'execute' or
              sum(1 for t, _, _, _, txn in rows if txn and day <= t <= at) < b.max_daily_transactions)

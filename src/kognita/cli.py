@@ -13,8 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from datetime import datetime, timezone
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
@@ -62,6 +61,7 @@ from kognita.packs.catalog import (
 from kognita.packs.update import pinned_names
 from kognita.policy import (
     Finding,
+    PolicyFiles,
     PolicyLanguageError,
     apply_change,
     blocking_findings,
@@ -921,44 +921,6 @@ def _findings_that_block_a_load(findings: list[Any], *, strict: bool) -> list[An
     return blocked
 
 
-@contextmanager
-def _files_restored_on_error(directory: Path) -> Iterator[Callable[[], None]]:
-    """Put a policy directory and its archive back if the block fails.
-
-    The block calls the yielded function just before its first write. Nothing
-    is put back before that, so an edit made by someone else is kept.
-
-    This covers a refused write or commit. A process killed between the two
-    can still leave new files beside old rows; compare them with ``policy diff``.
-    """
-    archive = directory / "archive"
-    had_archive = archive.is_dir()
-    before: dict[Path, bytes] | None = None
-
-    def files() -> dict[Path, bytes]:
-        found = [*directory.glob("*.yaml"), *directory.glob("*.yml"), *archive.glob("*")]
-        return {path: path.read_bytes() for path in found if path.is_file()}
-
-    def about_to_write() -> None:
-        nonlocal before
-        before = files()
-
-    try:
-        yield about_to_write
-    except BaseException:
-        if before is None:
-            raise
-        after = files()
-        for path in after.keys() - before.keys():
-            path.unlink()
-        for path, data in before.items():
-            if after.get(path) != data:
-                path.write_bytes(data)
-        if not had_archive and archive.is_dir() and not any(archive.iterdir()):
-            archive.rmdir()
-        raise
-
-
 def cmd_policy_load(args: argparse.Namespace) -> int:
     """Parse a policy set, or merge a change, and compile the rules to rows.
 
@@ -980,6 +942,7 @@ def cmd_policy_load(args: argparse.Namespace) -> int:
                 )
                 return 2
             policy_path = Path(args.policy)
+            read_from = source_hash(policy_path)
             current = read_policy_set(policy_path)
             change = read_change(path)
             findings = _findings_that_block_a_load(
@@ -989,25 +952,24 @@ def cmd_policy_load(args: argparse.Namespace) -> int:
                 _print_findings(findings)
                 return 1
             directory = policy_path if policy_path.is_dir() else policy_path.parent
-            read_from = source_hash(policy_path)
+            files = PolicyFiles()
 
             def write_files() -> None:
                 if source_hash(policy_path) != read_from:
                     raise PolicyLanguageError(
                         [Finding("parse", f"{policy_path} changed during the load; run it again")]
                     )
-                about_to_write()
                 apply_change(
-                    current, change, directory=directory, when=datetime.now(timezone.utc)
+                    current, change, directory=directory,
+                    when=datetime.now(timezone.utc), journal=files,
                 )
 
             # The files follow the rows, so a load the store refuses leaves both
             # as they were and the same change can be loaded again.
-            with _files_restored_on_error(directory) as about_to_write:
-                written = _compile_policy(
-                    args.db, apply_change(current, change), source=path,
-                    close_absent=True, before_commit=write_files,
-                )
+            written = _compile_policy(
+                args.db, apply_change(current, change), source=path,
+                close_absent=True, before_commit=write_files, on_failure=files.undo,
+            )
             print(f"applied {path} into {directory}")
             print(f"compiled {written} rules into {args.db}")
             return 0
@@ -1155,6 +1117,7 @@ def _compile_policy(
     pack: Any = None,
     source_hash_value: str | None = None,
     before_commit: Callable[[], None] | None = None,
+    on_failure: Callable[[], None] | None = None,
 ) -> int:
     """Compile rows and, when any stored row changes, append POLICY_CHANGE.
 
@@ -1166,61 +1129,67 @@ def _compile_policy(
 
     A pack that names another owner's rule raises before any row is written.
     Rules an earlier version of the pack loaded, and this one drops, stay in
-    force and are printed.
+    force and are printed. ``before_commit`` runs last in the transaction, and
+    ``on_failure`` only if the transaction does not commit.
     """
     engine = make_engine(db)
     create_all(engine)
     digest = source_hash(source) if source_hash_value is None else source_hash_value
     claim = None
-    with session_scope(engine) as session:
-        _begin_write(session)
-        # Read the clock only now: a load this one waited for starts earlier.
-        moment = datetime.now(timezone.utc)
-        if pack:
-            claim = claim_rules(session, policies, pack.name, at=moment)
-            if claim.taken:
-                raise _RulesTaken(claim.taken)
-        owners = {} if pack else rule_owners(session, at=moment)
-        released = sorted(rule.id for rule in policies.rules if rule.id in owners)
-        before = policies_from_session(session, at=moment)
-        written = compile_rules(session, policies, at=moment, close_absent=close_absent)
-        after = policies_from_session(session, at=moment)
-        added, modified, removed = _changed_ids(before, after)
-        # A pack's scheduled rule changes no rule in force, but it has an owner.
-        if added or modified or removed or released or (claim and written):
-            payload: dict[str, Any] = {
-                "action": "LOAD",
-                "added": added,
-                "modified": modified,
-                "removed": removed,
-                "source_hash": digest,
-            }
-            if released:
-                payload["released"] = released
-            if claim:
-                payload["pack"] = pack.name
-                payload["version"] = pack.version
-                payload["origin"] = pack.origin
-                payload["rules"] = rule_hashes(session, claim.owned, at=moment)
-                if claim.dropped:
-                    payload["dropped"] = list(claim.dropped)
-            try:
-                EvidenceWriter(engine).emit(
-                    session,
-                    correlation_id="policy-load" if not pack else f"pack-load:{pack.name}",
-                    event_type=EventType.POLICY_CHANGE,
-                    actor_type=ActorType.SYSTEM,
-                    actor_id="kognita policy load" if not pack else "kognita packs load",
-                    payload=payload,
-                )
-            except ValueError as exc:
-                # An unsigned writer cannot append to a signed chain. A change
-                # that cannot be recorded is not made.
-                raise PolicyLanguageError(
-                    [Finding("evidence", f"not compiled, because the load could not be recorded: {exc}")]
-                ) from exc
-        if before_commit is not None:
-            before_commit()
+    try:
+        with session_scope(engine) as session:
+            _begin_write(session)
+            # Read the clock only now: a load this one waited for starts earlier.
+            moment = datetime.now(timezone.utc)
+            if pack:
+                claim = claim_rules(session, policies, pack.name, at=moment)
+                if claim.taken:
+                    raise _RulesTaken(claim.taken)
+            owners = {} if pack else rule_owners(session, at=moment)
+            released = sorted(rule.id for rule in policies.rules if rule.id in owners)
+            before = policies_from_session(session, at=moment)
+            written = compile_rules(session, policies, at=moment, close_absent=close_absent)
+            after = policies_from_session(session, at=moment)
+            added, modified, removed = _changed_ids(before, after)
+            # A pack's scheduled rule changes no rule in force, but it has an owner.
+            if added or modified or removed or released or (claim and written):
+                payload: dict[str, Any] = {
+                    "action": "LOAD",
+                    "added": added,
+                    "modified": modified,
+                    "removed": removed,
+                    "source_hash": digest,
+                }
+                if released:
+                    payload["released"] = released
+                if claim:
+                    payload["pack"] = pack.name
+                    payload["version"] = pack.version
+                    payload["origin"] = pack.origin
+                    payload["rules"] = rule_hashes(session, claim.owned, at=moment)
+                    if claim.dropped:
+                        payload["dropped"] = list(claim.dropped)
+                try:
+                    EvidenceWriter(engine).emit(
+                        session,
+                        correlation_id="policy-load" if not pack else f"pack-load:{pack.name}",
+                        event_type=EventType.POLICY_CHANGE,
+                        actor_type=ActorType.SYSTEM,
+                        actor_id="kognita policy load" if not pack else "kognita packs load",
+                        payload=payload,
+                    )
+                except ValueError as exc:
+                    # An unsigned writer cannot append to a signed chain. A change
+                    # that cannot be recorded is not made.
+                    raise PolicyLanguageError(
+                        [Finding("evidence", f"not compiled, because the load could not be recorded: {exc}")]
+                    ) from exc
+            if before_commit is not None:
+                before_commit()
+    except BaseException:
+        if on_failure is not None:
+            on_failure()
+        raise
     for rule_id in released:
         print(f"now yours, no longer owned by pack {owners[rule_id]}: {rule_id}")
     for rule_id in claim.dropped if claim else ():
