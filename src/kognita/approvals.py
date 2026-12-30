@@ -60,6 +60,15 @@ def _expire_holds(session, agent_name, evidence, at):
     session.flush()
 
 
+def _exact_hold(evaluation):
+    """Whether a retry keeps the pending approval instead of opening another."""
+    from kognita.vocabulary import CheckResult
+    envelope = evaluation.envelope
+    return bool((envelope.tool == "model_call" and envelope.arguments.get("_governed_run"))
+                or evaluation.attributes.get("_signed_tool_run")
+                or any(c.check == "KOGNOS-WRITE" and c.result == CheckResult.PASS for c in evaluation.checks))
+
+
 def _resume(session, evaluation, evidence, at):
     """Atomically spend an exact, live approval; all other checks still apply."""
     from dataclasses import replace
@@ -68,7 +77,7 @@ def _resume(session, evaluation, evidence, at):
     from kognita.envelope import Check
     if evaluation.outcome != Outcome.HUMAN_APPROVAL:
         return evaluation
-    if any(c.check == "KOGNOS-WRITE" and c.result == CheckResult.PASS for c in evaluation.checks):
+    if _exact_hold(evaluation):
         # Acquire SQLite's writer reservation even when the first hold
         # does not exist yet. Keep it through record() and checkpointing.
         session.execute(update(_ApprovalContinuation).where(
@@ -459,14 +468,20 @@ def grant(
     _verify_mounted_approver(session, approval, name, signature)
     from kognita.models import GovernanceDecision, RunRecord
     decision = session.get(GovernanceDecision, approval.decision_id)
-    if decision and decision.tool == "model_call" and "_signed_model_run" in decision.attributes:
+    attributes = decision.attributes if decision else {}
+    domain = ("kognita.tool-approval" if "_signed_tool_run" in attributes else
+              "kognita.model-approval" if decision and decision.tool == "model_call"
+              and "_signed_model_run" in attributes else None)
+    if domain:
+        held_run = attributes["_signed_model_run"] if domain == "kognita.model-approval" else (
+            attributes["_signed_tool_run"]["run"])
         from kognita.canonical import canonical_json
-        run = session.get(RunRecord, decision.attributes["_signed_model_run"], populate_existing=True)
+        run = session.get(RunRecord, held_run, populate_existing=True)
         if not run or not run.continuation_hash or approval.id not in run.approvals_pending:
-            raise ApprovalError("APPROVAL-IDENTITY: missing model checkpoint")
+            raise ApprovalError("APPROVAL-IDENTITY: missing checkpoint")
         signed = dict(action="grant", actor=name, approvalId=str(approval.id), runId=run.id,
                       checkpoint=run.continuation_hash)
-        challenge = canonical_json({"domain": "kognita.model-approval", **signed}).encode()
+        challenge = canonical_json({"domain": domain, **signed}).encode()
         _verify_human(session, approval, name, signature, challenge)
     return _transition(
         session,

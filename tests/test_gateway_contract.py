@@ -444,7 +444,7 @@ def test_model_decision_requires_an_exact_request(held_call):
 
 def test_model_decision_requires_the_stored_checkpoint(session, held_call, monkeypatch):
     """Each altered checkpoint is refused by its own check, not only by its digest."""
-    from kognita import gateway as module, tools
+    from kognita import canonical as module, tools
     run, decide = held_call.run, held_call.decide
     original = run.continuation_hash
     payload = tools._load_continuation(session, original)
