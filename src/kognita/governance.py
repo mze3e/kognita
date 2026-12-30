@@ -79,6 +79,7 @@ class PolicySnapshot:
     _authority: tuple = ()
     _usage: dict = field(default_factory=dict)
     _assurance: dict = field(default_factory=dict)
+    _domains: Any = None
 
     def effective(self, at: datetime) -> tuple[Policy, ...]:
         return tuple(p for p in self.policies if p.is_effective(at))
@@ -312,6 +313,8 @@ def decide(
         drill_checks(envelope, snapshot.drill_dues, register=usecases, at=at)
     )
     checks.extend(circuit_breaker_checks(envelope, snapshot.policies, attrs, at))
+    if snapshot._domains is not None:
+        checks.extend(snapshot._domains.checks(envelope, at))
 
     context = RuleContext(
         envelope=envelope, attributes=attrs, subjects=subject_rows, as_of=at
@@ -405,6 +408,8 @@ def _standing_checks(
     )
     checks.extend(drill_checks(envelope, snapshot.drill_dues, register=usecases, at=at))
     checks.extend(circuit_breaker_checks(envelope, snapshot.policies, attrs, at))
+    if snapshot._domains is not None:
+        checks.extend(snapshot._domains.checks(envelope, at))
     return [
         check
         for check in _pin_policy_hashes(checks, snapshot.policies)
