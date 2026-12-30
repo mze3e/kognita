@@ -1205,7 +1205,9 @@ class Gateway:
             if not session.get(_RunScope, rid, populate_existing=True):
                 return denied
             bound = _load_run(session, rid)
-            if bound.control_state != "live":
+            from kognita.tools import _wall_clock_exceeded
+            if (bound.control_state != "live" or _wall_clock_exceeded(bound, now)
+                    or (bound.max_calls is not None and bound.calls_used >= bound.max_calls)):
                 return denied
         else:
             bound = Run(id=rid, max_calls=32, wall_clock_seconds=3600, started_at=now)
@@ -1352,6 +1354,12 @@ class Gateway:
             return _json_response(
                 403, {"error": "run is not bound to this client" if unbound else "run not found"}
             )
+
+        if governed and run is None and self.run is None:
+            from kognita.models import _RunScope
+            if bound_run is None or self._store(lambda: session.get(
+                    _RunScope, bound_run.id, populate_existing=True)) is None:
+                return _json_response(403, {"error": "a host-bound run is required"})
 
         domain = envelope
         if envelope.subject_type == "model":
