@@ -203,8 +203,9 @@ class _AttributePack:
     still classifies free-text arguments and can only raise this value.
     """
 
-    def __init__(self, inner: Any, classification: str | None, hold: dict[str, str] | None = None) -> None:
-        self._hold = hold
+    def __init__(self, inner: Any, classification: str | None, *,
+                 signed: dict[str, Any] | None = None) -> None:
+        self._signed = dict(signed or {})
         self._inner = inner
         self._classification = classification
         self.name = getattr(inner, "name", "mcp")
@@ -215,10 +216,11 @@ class _AttributePack:
 
     def resolve_attributes(self, envelope: Envelope, subjects: dict[str, Any]) -> dict[str, Any]:
         attrs = dict(self._inner.resolve_attributes(envelope, subjects) or {})
-        attrs.pop("_signed_tool_run", None)
-        if self._hold:
-            # Hashed with the envelope, so an approval cannot move to another run or tool host.
-            attrs["_signed_tool_run"] = dict(self._hold)
+        # Both fields belong to the proxy and participate in the envelope hash.
+        for key in ("_signed_relationship", "_signed_tool_run"):
+            attrs.pop(key, None)
+            if key in self._signed:
+                attrs[key] = dict(self._signed[key])
         if self._classification:
             # The header is a floor: it may raise the pack's label, never lower it.
             packed = attrs.get("classification")
@@ -734,6 +736,7 @@ class McpProxy:
                      "_require_client_run": True},
         )
 
+        signed: dict[str, Any] = {}
         mount = None
         authenticated_backend = False
         if rpc_method == "tools/call":
@@ -995,8 +998,8 @@ class McpProxy:
                 bound_run = None
             else:
                 _refresh_run(session, bound_run)
-        hold = {"run": bound_run.id, "backend": self._hold_binding(server)} if (
-            authenticated_backend and bound_run is not None) else None
+        if authenticated_backend and bound_run is not None:
+            signed["_signed_tool_run"] = {"run": bound_run.id, "backend": self._hold_binding(server)}
         now = self.evidence.clock()
         try:
             result = run_governed(
@@ -1004,7 +1007,7 @@ class McpProxy:
                 envelope,
                 registry=registry,
                 evidence=self.evidence,  # type: ignore[arg-type]
-                pack=_AttributePack(self.pack, typed, hold),
+                pack=_AttributePack(self.pack, typed, signed=signed),
                 purposes=self.purposes,
                 as_of=now,
                 now=now,
