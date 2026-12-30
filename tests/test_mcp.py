@@ -525,7 +525,12 @@ def test_evidence_store_failure_refuses_without_backend_call(session, engine, ca
     _register(session)
     session.commit()
     upstream = _Upstream()
-    proxy = _proxy(engine, _Down(engine), upstream)
+
+    class _Quoting(EvidenceWriter):
+        def emit(self, session, **kwargs):
+            raise ConnectionError(f"could not store {SECRET}")
+
+    proxy = _proxy(engine, _Quoting(engine), upstream)
     response = proxy.handle(
         "POST",
         "/mcp",
@@ -539,7 +544,7 @@ def test_evidence_store_failure_refuses_without_backend_call(session, engine, ca
     assert json.loads(response.body)["error"]["message"] == "evidence store unavailable"
     assert session.exec(select(GovernanceDecision)).all() == []
     # The operator's log says that it happened and what kind of failure it was, without the call.
-    assert "503 evidence store unavailable: " in caplog.text
+    assert "503 evidence store unavailable: ConnectionError" in caplog.text
     assert SECRET not in caplog.text
     assert all(
         event.event_type is EventType.POLICY_CHANGE
