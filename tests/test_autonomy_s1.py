@@ -479,6 +479,9 @@ def test_public_autonomy_preview_binds_target_level(session, engine):
         classification_ref="review", australia="outside"), evidence=writer, actor_id="owner")
     digest = candidate_digest(session, "agent", agent.tool_allowlist["_deployment"], actor_id="owner", target_level=1)
     assert digest != agent.deployment_hash
+    with pytest.raises(ValueError, match="DISCLOSURE"):
+        autonomy.promote(session, "agent", evidence=writer, actor_id="owner", validator="validator", now=NOW)
+    assert agent.autonomy_level == 0
     at = writer.clock()
     test = OutputTest(exception_ref="exception", safety_ref="verified", assessed_at=at, valid_until=at+timedelta(days=1))
     record_packet(session, "agent", Packet(scope_event=scope, candidate_digest=digest,
