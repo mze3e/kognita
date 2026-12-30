@@ -1124,70 +1124,6 @@ class Gateway:
         except Exception as exc:
             raise _EvidenceStoreUnavailable(str(exc)) from exc
 
-    def _model_approval(self, session, headers, request):
-        """The agent cannot decide. A human signs the action and exact checkpoint."""
-        from kognita.approvals import grant, reject, _verify_human
-        from kognita.models import Approval, RunRecord
-        from kognita.tools import _load_continuation
-        from kognita.vocabulary import ApprovalStatus
-        from kognita.canonical import canonical_json
-
-        refused = _json_response(403, {"error": "approval unavailable"})
-        fields = {"action", "actor", "approvalId", "runId", "checkpoint", "signature"}
-        if (not isinstance(request, dict) or set(request) != fields or
-                not all(isinstance(v, str) and v and v == v.strip() for v in request.values())
-                or any(k in headers for k in ("agent_name", "agent_credential", "delegation_id"))
-                or request["action"] not in ("read", "grant", "reject")
-                or not request["approvalId"].isascii() or not request["approvalId"].isdigit()
-                or len(request["approvalId"]) > 18):
-            return refused
-        run = session.get(RunRecord, request["runId"], populate_existing=True)
-        if not run or not run.continuation_hash:
-            return refused
-        payload = _load_continuation(session, run.continuation_hash)
-        aid = int(request["approvalId"])
-        if (canonical_hash(payload) != run.continuation_hash or payload.get("kind") != "gateway"
-                or payload.get("_gateway_binding") != _gateway_binding(self)
-                or payload.get("approval_id") != aid or aid not in run.approvals_pending
-                or payload["_gateway_headers"].get("x-kognita-governance") != "required"
-                or payload["_gateway_headers"].get("run_id") != run.id):
-            return refused
-        approval = session.get(Approval, aid, populate_existing=True)
-        if (not approval or approval.decision_id != payload["decision_id"]
-                or approval.envelope_hash != payload["envelope_hash"] or approval.confirmation_status is not None):
-            return refused
-        signed = {k: request[k] for k in fields if k != "signature"}
-        challenge = canonical_json({"domain": "kognita.model-approval", **signed}).encode()
-        actor = request["actor"]
-        try:
-            _verify_human(session, approval, actor, request["signature"], challenge)
-            if request["action"] == "read":
-                if request["checkpoint"] != "current":
-                    return refused
-                envelope = payload["envelope"]
-                return _json_response(200, dict(checkpoint=run.continuation_hash,
-                    status=approval.status.value, decisionId=str(approval.decision_id),
-                    requester=approval.requester_id, model=envelope.get("subject_id"),
-                    purpose=envelope.get("purpose"), expiresAt=approval.expires_at.isoformat()))
-            if request["checkpoint"] != run.continuation_hash or approval.status != ApprovalStatus.PENDING:
-                return refused
-            from sqlalchemy import update
-            claimed = session.execute(update(Approval).where(
-                Approval.id == aid, Approval.status == ApprovalStatus.PENDING,
-                Approval.envelope_hash == approval.envelope_hash,
-            ).values(status=ApprovalStatus.PENDING).execution_options(synchronize_session=False))
-            if claimed.rowcount != 1:
-                return refused
-            session.refresh(run)
-            if run.continuation_hash != request["checkpoint"]:
-                return refused
-            decide = grant if request["action"] == "grant" else reject
-            decide(session, approval, approver_name=actor, evidence=self.evidence,
-                   correlation_id=payload["request_id"], now=self.evidence.clock())
-            return _json_response(200, {"status": approval.status.value})
-        except ApprovalError:
-            return refused
- 
     @staticmethod
     def _reserve_writer(session):
         # Reserve before SAVEPOINT reads so concurrent retries queue instead
@@ -2432,6 +2368,70 @@ class Gateway:
                 )
             )
 
+    def _model_approval(self, session, headers, request):
+        """The agent cannot decide. A human signs the action and exact checkpoint."""
+        from kognita.approvals import grant, reject, _verify_human
+        from kognita.models import Approval, RunRecord
+        from kognita.tools import _load_continuation
+        from kognita.vocabulary import ApprovalStatus
+        from kognita.canonical import canonical_json
+
+        refused = _json_response(403, {"error": "approval unavailable"})
+        fields = {"action", "actor", "approvalId", "runId", "checkpoint", "signature"}
+        if (not isinstance(request, dict) or set(request) != fields or
+                not all(isinstance(v, str) and v and v == v.strip() for v in request.values())
+                or any(k in headers for k in ("agent_name", "agent_credential", "delegation_id"))
+                or request["action"] not in ("read", "grant", "reject")
+                or not request["approvalId"].isascii() or not request["approvalId"].isdigit()
+                or len(request["approvalId"]) > 18):
+            return refused
+        run = session.get(RunRecord, request["runId"], populate_existing=True)
+        if not run or not run.continuation_hash:
+            return refused
+        payload = _load_continuation(session, run.continuation_hash)
+        aid = int(request["approvalId"])
+        if (canonical_hash(payload) != run.continuation_hash or payload.get("kind") != "gateway"
+                or payload.get("_gateway_binding") != _gateway_binding(self)
+                or payload.get("approval_id") != aid or aid not in run.approvals_pending
+                or payload["_gateway_headers"].get("x-kognita-governance") != "required"
+                or payload["_gateway_headers"].get("run_id") != run.id):
+            return refused
+        approval = session.get(Approval, aid, populate_existing=True)
+        if (not approval or approval.decision_id != payload["decision_id"]
+                or approval.envelope_hash != payload["envelope_hash"] or approval.confirmation_status is not None):
+            return refused
+        signed = {k: request[k] for k in fields if k != "signature"}
+        challenge = canonical_json({"domain": "kognita.model-approval", **signed}).encode()
+        actor = request["actor"]
+        try:
+            _verify_human(session, approval, actor, request["signature"], challenge)
+            if request["action"] == "read":
+                if request["checkpoint"] != "current":
+                    return refused
+                envelope = payload["envelope"]
+                return _json_response(200, dict(checkpoint=run.continuation_hash,
+                    status=approval.status.value, decisionId=str(approval.decision_id),
+                    requester=approval.requester_id, model=envelope.get("subject_id"),
+                    purpose=envelope.get("purpose"), expiresAt=approval.expires_at.isoformat()))
+            if request["checkpoint"] != run.continuation_hash or approval.status != ApprovalStatus.PENDING:
+                return refused
+            from sqlalchemy import update
+            claimed = session.execute(update(Approval).where(
+                Approval.id == aid, Approval.status == ApprovalStatus.PENDING,
+                Approval.envelope_hash == approval.envelope_hash,
+            ).values(status=ApprovalStatus.PENDING).execution_options(synchronize_session=False))
+            if claimed.rowcount != 1:
+                return refused
+            session.refresh(run)
+            if run.continuation_hash != request["checkpoint"]:
+                return refused
+            decide = grant if request["action"] == "grant" else reject
+            decide(session, approval, approver_name=actor, evidence=self.evidence,
+                   correlation_id=payload["request_id"], now=self.evidence.clock())
+            return _json_response(200, {"status": approval.status.value})
+        except ApprovalError:
+            return refused
+ 
     def _bind_run(
         self, session: Session, headers: Mapping[str, str], run: Run | None
     ) -> Run | None:
