@@ -56,6 +56,7 @@ class _Bound:
     agent: str | None
     rules: tuple
     client_facing: bool
+    unknown: bool = False
 
     def checks(self, envelope, at):
         def problem(label, result=CheckResult.FAIL):
@@ -76,7 +77,10 @@ class _Bound:
                 checks.append(replace(check, result=result, policy_hash=digest,
                                       check="DOMAIN:" + policy.rule["id"]))
         if self.client_facing and not checks:
-            return [problem("DOMAIN-NO-ACTIVE-CONTROL")]
+            checks = [problem("DOMAIN-NO-ACTIVE-CONTROL")]
+        if self.unknown:
+            # A misspelled domain would otherwise select fewer controls in silence.
+            checks.append(problem("DOMAIN-UNKNOWN"))
         return checks
 
 
@@ -95,6 +99,9 @@ def bind_domains(snapshot, session, active, *, client_domains, agent_name=None,
                 or any(not isinstance(s, str) or not s.strip() or s.strip() != s for s in source)):
             raise PackError("Invalid domain registration")
     selected = set().union(*sources) if all(sources) else None
+    active = tuple(active)
+    known = {domain.name for domain in active}
+    unknown = any(not set(source) <= known for source in sources if source)
     seen = set()
     rules = []
     for domain in active:
@@ -118,7 +125,7 @@ def bind_domains(snapshot, session, active, *, client_domains, agent_name=None,
             digest = canonical_hash([domain.name, domain.pack.name, domain.pack.version,
                                      dict(domain.facts), policy.model_dump(mode="json"), values])
             rules.append((policy, tuple(values.items()), None in values.values(), digest))
-    return replace(snapshot, _domains=_Bound(agent_name, tuple(rules), client_facing))
+    return replace(snapshot, _domains=_Bound(agent_name, tuple(rules), client_facing, unknown))
 
 
 def read_domain(root, *, expect):

@@ -38,7 +38,31 @@ def test_triggers_all_contribute_and_missing_scope_applies_all(session, active):
     for facts in [{}, {"actor_location": 1}, {"actor_location":" "}]:
         assert controls(bind([["health"],None], facts)) == {
             "DOMAIN:"+key:CheckResult.ESCALATE for key in ["audit","health","other"]}
-    assert controls(bind([], {}, [])) == {"DOMAIN-NO-ACTIVE-CONTROL":CheckResult.FAIL}
+    assert controls(bind([], {}, [])) == {
+        "DOMAIN-NO-ACTIVE-CONTROL":CheckResult.FAIL, "DOMAIN-UNKNOWN":CheckResult.FAIL}
+
+
+@pytest.mark.parametrize("client_facing", [True, False])
+def test_unknown_domain_is_refused_wherever_it_is_declared(session, evidence, active, client_facing):
+    """A misspelling must not drop the control the declaration meant to select."""
+    register(session, name="analyst", owner_exec="owner")
+    secret = issue(session, "analyst", evidence=evidence, actor_id="owner")
+    def outcome(client, *, agent=None, trigger=()):
+        return controls(bind_domains(
+            load_snapshot(session), session, iter(active), client_domains=client,
+            agent_name="analyst" if agent is not None else None, credential=secret,
+            registrations={"analyst": agent}, trigger_domains=trigger,
+            facts={"actor_location": "AA"}, client_facing=client_facing,
+        ), "analyst" if agent is not None else None)
+    refused = CheckResult.FAIL
+    assert "DOMAIN-UNKNOWN" not in outcome(["health"], agent=["audit"])
+    for typo in ("adit", "Audit", "audit\u200b"):
+        assert outcome(["health"], agent=[typo])["DOMAIN-UNKNOWN"] is refused
+        assert outcome(["health"], agent=["audit", typo])["DOMAIN-UNKNOWN"] is refused
+        assert outcome([typo], agent=["health"])["DOMAIN-UNKNOWN"] is refused
+        assert outcome(None, agent=[typo])["DOMAIN-UNKNOWN"] is refused
+        assert outcome(["health"], trigger=[["health"], [typo]])["DOMAIN-UNKNOWN"] is refused
+        assert outcome([typo], trigger=[None])["DOMAIN-UNKNOWN"] is refused
 
 
 def test_verified_registration_is_required_for_narrowing(session, evidence, active):
