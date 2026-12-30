@@ -235,3 +235,72 @@ def test_human_model_decision_is_signed_and_bound(session, evidence, monkeypatch
     assert call().status == (200 if action == "grant" else 403)
     assert call().status == 403
     assert len(backend.calls) == int(action == "grant")
+
+
+def test_model_hold_across_runtime_restart(session, evidence, monkeypatch, tmp_path):
+    from conftest import NOW
+    from pathlib import Path
+    import subprocess
+    import threading
+    import urllib.request
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from kognita.canonical import canonical_json
+    from test_approval_continuation import _hold
+
+    checkout = Path(__file__).resolve().parents[2] / "kontexa"
+    if not checkout.is_dir():
+        pytest.skip("Needs paired Kontexa")
+    gateway, backend, headers = _setup(session, evidence)
+    _hold(session, "model_call")
+    session.commit()
+    backend.response = b'{"model":"gateway-model","choices":[{"message":{"role":"assistant","content":"released"}}]}'
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setenv("KOGNITA_APPROVER_KEYS", json.dumps({"bob": key.public_key().public_bytes_raw().hex()}))
+
+    def workload(checkpoint=None):
+        result = subprocess.run(["node", "--input-type=module", "-e", """
+import { GovernedRuntime, GovernedToolDispatcher, KognitaGatewayClient, FileCheckpointStore } from './src/index.js';
+import { readFileSync } from 'node:fs';
+import { mock } from 'node:test';
+const { url, delegationId, workloadToken, path, now, checkpoint } = JSON.parse(readFileSync(0, 'utf8'));
+mock.timers.enable({apis:['Date'], now});
+const runtime = new GovernedRuntime({
+  checkpointStore: new FileCheckpointStore(path),
+  manifest: {agentId:'dossier-agent', useCase:'COLLABORATION', authorityLevel:'Act with approval', stepCap:1},
+  gateway: new KognitaGatewayClient({gatewayUrl:url, delegationId}),
+  dispatcher: new GovernedToolDispatcher({proxyUrl:url})
+});
+const result = checkpoint ? await runtime.resumeFromCheckpoint(checkpoint, null, {workloadToken})
+  : await runtime.run({model:'gateway-model', messages:[{role:'user',content:'hello'}],
+    principalId:'alice',purpose:'COLLABORATION',workloadToken});
+console.log(JSON.stringify(result));
+"""], cwd=checkout, capture_output=True, text=True, timeout=25, input=json.dumps({
+            "url": url, "delegationId": headers["delegation_id"], "path": str(tmp_path / "hold.json"),
+            "now": int(NOW.timestamp()*1000), "checkpoint": checkpoint, "workloadToken": headers["agent_credential"]}))
+        assert result.returncode == 0, result.stderr
+        assert headers["agent_credential"] not in result.stdout
+        return json.loads(result.stdout)
+
+    def operator(action, checkpoint):
+        body = dict(action=action, actor="bob", approvalId=pending["approvalId"],
+                    runId=pending["runId"], checkpoint=checkpoint)
+        signed = canonical_json({"domain": "kognita.model-approval", **body}).encode()
+        body["signature"] = key.sign(signed).hex()
+        with urllib.request.urlopen(url + "/v1/model-approvals", json.dumps(body).encode(), timeout=5) as reply:
+            return json.load(reply)
+
+    with gateway._make_server("127.0.0.1", 0) as server:
+        url = f"http://127.0.0.1:{server.server_port}"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            held = workload()
+            assert held["status"] == "suspended"
+            pending = held["checkpoint"]["pending"]
+            operator("grant", operator("read", "current")["checkpoint"])
+            assert not backend.calls
+            assert workload(held["checkpoint"]["checkpointId"])["message"]["content"] == "released"
+            assert len(backend.calls) == 1
+        finally:
+            server.shutdown()
+            thread.join(5)
