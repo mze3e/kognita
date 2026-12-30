@@ -364,8 +364,25 @@ def verify_claim(
     return _check(reason, passed=allowed)
 
 
+def widened_statuses(mapping: object) -> list[str]:
+    """Statuses for which ``mapping`` names an audience the built-in table refuses."""
+    if not isinstance(mapping, dict):
+        return []
+    return [
+        status for status, maximum in _DEFAULT_AUDIENCES.items()
+        if isinstance(mapping.get(status), list) and any(
+            isinstance(item, str) and item.strip().casefold() in _AUDIENCES - maximum
+            for item in mapping[status]
+        )
+    ]
+
+
 def _normalize_map(mapping: object) -> dict[str, frozenset[str]]:
-    """A broken map allows nothing. Missing statuses allow nothing."""
+    """A broken map allows nothing. Missing statuses allow nothing.
+
+    A map restricts the built-in audiences and never adds one. A stored row
+    may predate that check, so its extra audiences are dropped here too.
+    """
     blocked = {key: frozenset() for key in _DEFAULT_AUDIENCES}
     if not isinstance(mapping, dict):
         return blocked
@@ -379,7 +396,7 @@ def _normalize_map(mapping: object) -> dict[str, frozenset[str]]:
             for item in raw
             if isinstance(item, str) and item.strip().casefold() in _AUDIENCES
         }
-        table[key] = frozenset(allowed)
+        table[key] = _DEFAULT_AUDIENCES[key] & allowed
     return table
 
 

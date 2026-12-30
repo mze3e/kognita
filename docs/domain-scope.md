@@ -12,7 +12,8 @@ trusted facts, client domains, registered agent domains and domains for
 every configured system trigger. Call `bind_domains` on a fresh policy
 snapshot per request. Pass that returned snapshot to `decide`. A workload
 requires a current credential. Missing domain declarations select all
-packs. A missing or invalid fact escalates a pass and preserves a refusal.
+packs. A declared domain that no active pack covers is refused with
+`DOMAIN-UNKNOWN`, so a misspelling cannot drop a control. A missing or invalid fact escalates a pass and preserves a refusal.
 The scope checks are additive and cannot be removed by an evaluator overlay
 or an engagement callback. No active check means client-facing work fails.
 
