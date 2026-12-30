@@ -210,6 +210,7 @@ class ClientConfiguration:
     actor_location: str = ""
     agent_name: str | None = None
     system_trigger: str | None = None
+    standalone_http: bool = False
 
     def __post_init__(self) -> None:
         names = set(self.agent_names)
@@ -718,14 +719,22 @@ def _apply_usage(run: Run, *, tokens: int | None, cost_usd: float | None) -> Non
         run.cost_usd_used += cost_usd
 
 
+class _NoProviderRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def _urllib_transport(
     method: str, url: str, headers: Mapping[str, str], body: bytes
 ) -> tuple[int, Mapping[str, str], bytes]:
     request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with urllib.request.build_opener(_NoProviderRedirect()).open(request, timeout=60) as response:
             return response.status, dict(response.headers), response.read()
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            exc.close()
+            return 502, {}, b'{"error":"provider redirect refused"}'
         raw = exc.read()
         return exc.code, dict(exc.headers), raw
     except urllib.error.URLError as exc:
@@ -1050,6 +1059,15 @@ class Gateway:
         run: Run | None = None,
     ) -> GatewayResponse:
         """Govern one request. A supplied ``session`` is left for the caller to commit."""
+        # A remote caller cannot select a legacy deployment by dropping a
+        # header. Injected sessions and runs are trusted in-process APIs.
+        incoming = _headers(headers)
+        if session is None and run is None and self.run is None:
+            if self.client.standalone_http is True:
+                if path == "/v1/runs" or "x-kognita-governance" in incoming:
+                    return _json_response(403, {"error": "standalone endpoint"})
+            elif incoming.get("delegation_id") and incoming.get("x-kognita-governance") != "required":
+                return _json_response(403, {"error": "governed run required"})
         self._flush_deferred()
         self._flush_incidents()
         failures = len(self.evidence.telemetry_failures)
@@ -1105,6 +1123,13 @@ class Gateway:
             raise
         except Exception as exc:
             raise _EvidenceStoreUnavailable(str(exc)) from exc
+
+    @staticmethod
+    def _reserve_writer(session):
+        # Reserve before SAVEPOINT reads so concurrent retries queue instead
+        # of trying to upgrade competing SQLite read transactions.
+        if session.get_bind().dialect.name == "sqlite":
+            session.connection().exec_driver_sql("UPDATE evidence_events SET sequence = sequence WHERE 0")
 
     def _open_run(self, session, headers):
         from uuid import uuid5, NAMESPACE_URL
@@ -1180,6 +1205,7 @@ class Gateway:
                     or "run_id" in headers or "system_trigger" in headers):
                 return _json_response(400, {"error": "invalid run request"})
             def allocate():
+                self._reserve_writer(session)
                 with session.begin_nested():
                     return self._open_run(session, headers)
             return self._store(allocate)
