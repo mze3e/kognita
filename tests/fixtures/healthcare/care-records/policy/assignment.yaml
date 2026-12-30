@@ -1,0 +1,9 @@
+id: staff-assignment
+regime: INVENTED_CARE
+rule_type: REQUIRES_FLAG
+citation: "Invented rule: only staff assigned to a patient can see that patient's record."
+effective_from: "2020-01-01T00:00:00+00:00"
+rule:
+  flags:
+    - assigned_to_patient
+  on_violation: fail
