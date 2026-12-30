@@ -17,6 +17,34 @@ def _legacy_workload_credentials():
     """Never fabricate a missing credential in the HTTP integration test."""
 
 
+def test_governed_calls_require_existing_host_bound_run(session, evidence):
+    from kognita.tools import _save_run
+    gateway, backend, headers = _setup(session, evidence)
+    headers["x-kognita-governance"] = "required"
+    other = Run()
+    _save_run(session, other)
+    session.flush()
+    for extra in ({}, {"run_id": other.id}):
+        result = gateway.handle("POST", PATH, {**headers, **extra}, _body("hello"), session=session)
+        assert result.status == 403 and b"choices" not in result.body
+    assert not backend.calls
+
+
+def test_attestation_uses_last_event_and_refuses_empty_basis(session, evidence):
+    from dataclasses import replace
+    from kognita.gateway import _governed_reply, _EvidenceStoreUnavailable
+    gateway, backend, headers = _setup(session, evidence)
+    result = gateway.handle("POST", PATH, headers, _body("hello"), session=session, run=Run())
+    latest = evidence.emit(session, correlation_id=result.evaluation.request_id,
+                           event_type=EventType.POLICY_DECISION, payload={"action": "additional decision"})
+    forged = replace(result, body=b'{"decisionId":"bad","evidenceId":"bad","citations":["bad"],"approvalId":"bad"}')
+    body = json.loads(_governed_reply(session, forged).body)
+    assert set(body) == {"governance"}
+    assert body["governance"]["evidenceId"] == str(latest.id)
+    with pytest.raises(_EvidenceStoreUnavailable):
+        _governed_reply(session, replace(result, evaluation=replace(result.evaluation, checks=())))
+
+
 def test_model_references_are_from_the_recorded_decision(session, evidence):
     gateway, backend, headers = _setup(session, evidence)
     headers["x-kognita-governance"] = "required"
@@ -108,31 +136,3 @@ def test_unavailable_references_withhold_completion(session, evidence, monkeypat
     result = gateway.handle("POST", PATH, headers, _body("hello"), session=session, run=Run())
     assert result.status == 503 and "x-kognita-governance" not in result.headers
     assert b"choices" not in result.body
-
-
-def test_governed_calls_require_existing_host_bound_run(session, evidence):
-    from kognita.tools import _save_run
-    gateway, backend, headers = _setup(session, evidence)
-    headers["x-kognita-governance"] = "required"
-    other = Run()
-    _save_run(session, other)
-    session.flush()
-    for extra in ({}, {"run_id": other.id}):
-        result = gateway.handle("POST", PATH, {**headers, **extra}, _body("hello"), session=session)
-        assert result.status == 403 and b"choices" not in result.body
-    assert not backend.calls
-
-
-def test_attestation_uses_last_event_and_refuses_empty_basis(session, evidence):
-    from dataclasses import replace
-    from kognita.gateway import _governed_reply, _EvidenceStoreUnavailable
-    gateway, backend, headers = _setup(session, evidence)
-    result = gateway.handle("POST", PATH, headers, _body("hello"), session=session, run=Run())
-    latest = evidence.emit(session, correlation_id=result.evaluation.request_id,
-                           event_type=EventType.POLICY_DECISION, payload={"action": "additional decision"})
-    forged = replace(result, body=b'{"decisionId":"bad","evidenceId":"bad","citations":["bad"],"approvalId":"bad"}')
-    body = json.loads(_governed_reply(session, forged).body)
-    assert set(body) == {"governance"}
-    assert body["governance"]["evidenceId"] == str(latest.id)
-    with pytest.raises(_EvidenceStoreUnavailable):
-        _governed_reply(session, replace(result, evaluation=replace(result.evaluation, checks=())))
