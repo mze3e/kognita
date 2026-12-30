@@ -1342,6 +1342,8 @@ class Gateway:
                 attributes=attributes,
                 classifier=self.classifier,
             )
+        if governed and bound_run is not None:
+            attributes["_signed_model_run"] = bound_run.id
         classification = Classification(attributes.get("classification") or Classification.C1)
         from kognita._fleet import _run_checks
         isolation_checks = self._store(lambda: _run_checks(session, bound_run, envelope, self.evidence))
@@ -2426,7 +2428,8 @@ class Gateway:
             if run.continuation_hash != request["checkpoint"]:
                 return refused
             decide = grant if request["action"] == "grant" else reject
-            decide(session, approval, approver_name=actor, evidence=self.evidence,
+            proof = {"signature": request["signature"]} if request["action"] == "grant" else {}
+            decide(session, approval, approver_name=actor, evidence=self.evidence, **proof,
                    correlation_id=payload["request_id"], now=self.evidence.clock())
             return _json_response(200, {"status": approval.status.value})
         except ApprovalError:

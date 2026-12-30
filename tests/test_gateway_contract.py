@@ -268,6 +268,22 @@ def test_human_model_decision_is_signed_and_bound(session, evidence, monkeypatch
             request["action"] = "grant"
         return gateway.handle("POST", "/v1/model-approvals", auth or {}, json.dumps(request).encode(), session=session)
 
+    from kognita.approvals import grant, ApprovalError
+    from kognita.models import Approval, RunRecord
+    with pytest.raises(ApprovalError, match="signature"):
+        grant(session, session.get(Approval, int(aid)), approver_name="bob",
+              evidence=evidence, correlation_id="direct", now=evidence.clock())
+    bound = session.get(RunRecord, rid)
+    pending = list(bound.approvals_pending)
+    bound.approvals_pending = []
+    session.flush()
+    assert decide("read").status == 403
+    bound.approvals_pending = pending
+    session.flush()
+    prior = gateway.upstream
+    gateway.upstream = "https://unrelated.example"
+    assert decide("read").status == 403
+    gateway.upstream = prior
     assert decide("read", auth=headers).status == 403
     assert decide("read", actor="Alice").status == 403
     assert decide("read", actor="dossier-agent").status == 403

@@ -457,6 +457,17 @@ def grant(
             f"approval {approval.id}: the approver must differ from the requester"
         )
     _verify_mounted_approver(session, approval, name, signature)
+    from kognita.models import GovernanceDecision, RunRecord
+    decision = session.get(GovernanceDecision, approval.decision_id)
+    if decision and decision.tool == "model_call" and "_signed_model_run" in decision.attributes:
+        from kognita.canonical import canonical_json
+        run = session.get(RunRecord, decision.attributes["_signed_model_run"], populate_existing=True)
+        if not run or not run.continuation_hash or approval.id not in run.approvals_pending:
+            raise ApprovalError("APPROVAL-IDENTITY: missing model checkpoint")
+        signed = dict(action="grant", actor=name, approvalId=str(approval.id), runId=run.id,
+                      checkpoint=run.continuation_hash)
+        challenge = canonical_json({"domain": "kognita.model-approval", **signed}).encode()
+        _verify_human(session, approval, name, signature, challenge)
     return _transition(
         session,
         approval,
