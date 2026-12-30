@@ -100,3 +100,15 @@ def test_remote_http_and_unconfigured_credentials_refused(monkeypatch):
     for target in ("http://example.org/mcp", "https://user@example.org/mcp", "https://example.org/mcp?token=no"):
         with pytest.raises(ConfigError):
             configured(target)
+
+
+def test_backend_credentials_are_distinct_even_under_aliases(monkeypatch):
+    from kognita.exceptions import ConfigError
+    a, b = "KOGNITA_MCP_FIRST", "KOGNITA_MCP_SECOND"
+    secret = secrets.token_hex(32)
+    for key in (a, b):
+        monkeypatch.setenv(key, secret)
+    for second in (a, b):
+        with pytest.raises(ConfigError, match="distinct"):
+            _servers_from_config([dict(name="first", url="https://a.example/mcp", credential_env=a),
+                                  dict(name="second", url="https://b.example/mcp", credential_env=second)])

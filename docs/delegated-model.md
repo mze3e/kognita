@@ -16,3 +16,14 @@ delivery. The unmodified provider response alone is insufficient.
 The paired HTTP test exercises the real Kontexa client and Kognita
 gateway with a fixture provider. It starts from a previously opened run.
 Run creation and the human decision API are separate work.
+
+The HTTP listener requires the governance header for delegated calls by
+default, including before the first run exists. POST an empty JSON object
+to `/v1/runs` with the same credentials and no run ID to open or retrieve
+the delegation's persistent budget. Provider redirects are refused.
+
+A separate legacy deployment may explicitly set
+`ClientConfiguration(standalone_http=True, ...)`. It cannot create runs
+or accept the governed protocol. Use separate authority stores and
+credentials for standalone deployments. The Python session and injected
+run interfaces are trusted host APIs and must never be caller-controlled.
