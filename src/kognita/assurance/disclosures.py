@@ -1,7 +1,7 @@
 """Institution classifications and external references, never legal conclusions."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, StringConstraints, model_validator
@@ -18,16 +18,22 @@ class Scope(Record):
     classification_ref: Reference
     eu: Literal["provider", "outside", "unknown"] = "unknown"
     outputs: tuple[Reference, ...] = ()
-    australia: Literal["solely_automated", "substantial_direct", "outside", "unknown"] = "unknown"
+    australia: Literal["solely_automated", "substantial_direct", "mixed", "outside", "unknown"] = "unknown"
     information: tuple[Reference, ...] = ()
     decisions: tuple[Reference, ...] = ()
+    modes: dict[Reference, Literal["solely_automated", "substantial_direct"]] = Field(default_factory=dict)
     includes_refusal_or_failure: bool | None = Field(default=None, strict=True)
 
     @model_validator(mode="after")
     def complete(self):
         if (self.eu == "provider") != bool(self.outputs):
             raise ValueError("Specify output types for in-scope providers only")
-        active = self.australia in ("solely_automated", "substantial_direct")
+        active = self.australia in ("solely_automated", "substantial_direct", "mixed")
+        if self.australia == "mixed":
+            if set(self.modes) != set(self.decisions) or len(set(self.modes.values())) != 2:
+                raise ValueError("Map each decision to its mode")
+        elif self.modes:
+            raise ValueError("Use mixed scope for category modes")
         if active and not (self.information and self.decisions and self.includes_refusal_or_failure is not None):
             raise ValueError("Classify information, decisions and refusals or failures")
         if not active and (self.information or self.decisions or self.includes_refusal_or_failure is not None):
@@ -53,7 +59,7 @@ class OutputTest(Record):
                 raise ValueError("Use test evidence or a documented marking exception")
         elif not (self.marking_ref and self.detection_ref):
             raise ValueError("Missing machine marking or detection test")
-        if self.valid_until <= self.assessed_at:
+        if not timedelta(0) < self.valid_until - self.assessed_at <= timedelta(days=366):
             raise ValueError("Invalid assessment window")
         return self
 
@@ -61,6 +67,8 @@ class OutputTest(Record):
 class Publication(Record):
     version: Reference
     publication_ref: Reference
+    published_at: AwareDatetime | None = None
+    modes: dict[Reference, Literal["solely_automated", "substantial_direct"]] = Field(default_factory=dict)
     information: dict[Reference, Reference]
     decisions: dict[Reference, Reference]
     refusal_or_failure_ref: Reference | None = None
@@ -73,11 +81,15 @@ class Packet(Record):
     policy: Publication | None = None
 
 
-def candidate_digest(session, name, deployment, *, actor_id):
+def candidate_digest(session, name, deployment, *, actor_id, target_level=None):
     """Preview the exact deployment binding without activating it."""
     from kognita.registry import _deployment_hash
     agent = owner(session, name, actor_id)
     candidate = type(agent).model_validate(agent.model_dump())
+    if target_level is not None:
+        if type(target_level) is not int or target_level != (agent.autonomy_level or 0) + 1 or target_level > 6:
+            raise ValueError("Expected the next autonomy level")
+        candidate.autonomy_level = target_level
     candidate.tool_allowlist = {**(agent.tool_allowlist or {}), "_deployment": deployment}
     return _deployment_hash(candidate, deployment)
 
@@ -93,11 +105,13 @@ def configure_scope(session, name, scope: Scope, *, evidence, actor_id):
 def record_packet(session, name, packet: Packet, *, evidence, actor_id):
     owner(session, name, actor_id)
     packet = Packet.model_validate(packet.model_dump())
-    rows = events(session, name)
+    rows = events(session, name, _verify_empty=True)
     current = _latest(rows, "DISCLOSURE_SCOPE")
     if not current or current.sequence != packet.scope_event or current.actor_id != actor_id:
         raise ValueError("Current owner classification required")
     now = evidence.clock()
+    if packet.policy and packet.policy.published_at and packet.policy.published_at > now:
+        raise ValueError("Cannot attest future publication")
     if any(test.assessed_at > now for test in packet.tests.values()):
         raise ValueError("Cannot attest future tests")
     return emit(session, evidence, name, "DISCLOSURE_PACKET", packet.model_dump(mode="json"),
@@ -138,6 +152,8 @@ def gaps(rows, digest: str, at: datetime, *, accountable=None):
             mapped = getattr(policy, field) if policy else {}
             issues.extend(f"Australian unmapped {field}: {key}" for key in getattr(scope, field)
                           if key not in mapped)
+        if policy and scope.australia == "mixed" and (policy.modes != scope.modes or not policy.published_at):
+            issues.append("Australian publication date or decision modes missing or mismatched")
         if scope.includes_refusal_or_failure and not (policy and policy.refusal_or_failure_ref):
             issues.append("Australian refusal or failure unmapped")
     return issues
@@ -145,7 +161,7 @@ def gaps(rows, digest: str, at: datetime, *, accountable=None):
 
 def disclosure_report(session, name, candidate_digest, *, as_of: datetime):
     """A missing scope is unknown and never proof of compliance."""
-    rows = events(session, name, as_of=as_of)
+    rows = events(session, name, as_of=as_of, _verify_empty=True)
     scope = _latest(rows, "DISCLOSURE_SCOPE")
     return {"configured": scope is not None, "scope": scope.payload["body"] if scope else None,
             "gaps": gaps(rows, candidate_digest, as_of) if scope else ["applicability unknown"]}

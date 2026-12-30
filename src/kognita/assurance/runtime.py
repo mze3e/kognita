@@ -249,7 +249,7 @@ def check_activation(session, agent, *, now=None):
 
 def check_update(session, agent, candidate, deployment, digest, *, at=None):
     """Require candidate-bound evaluation and a current owner update packet."""
-    rows = events(session, agent.name)
+    rows = events(session, agent.name, _verify_empty=True)
     p = policy_from(rows)
     from .disclosures import require_packet
     from kognita.models import utcnow
