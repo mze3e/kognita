@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, develop]
   pull_request:
-    branches: [main, codex/4a-kognos-proxy]
+    branches: [main, codex/4a-kognos-proxy, codex/model-governance]
 
 jobs:
   test:
@@ -180,7 +180,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kontexa
-          ref: 3317a6d838d8d195ba34890590b13ef11a9542a5
+          ref: bc042e8b7f050492309fea79f9919925c67808cd
           path: kontexa
       - uses: actions/setup-node@v4
         with:
