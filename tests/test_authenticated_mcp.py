@@ -112,3 +112,124 @@ def test_backend_credentials_are_distinct_even_under_aliases(monkeypatch):
         with pytest.raises(ConfigError, match="distinct"):
             _servers_from_config([dict(name="first", url="https://a.example/mcp", credential_env=a),
                                   dict(name="second", url="https://b.example/mcp", credential_env=second)])
+
+
+HOSTS = [dict(name="notes", url="https://notes.example/mcp", credential_env="KOGNITA_MCP_TEST")]
+
+
+@pytest.fixture
+def backend(session, evidence, engine, monkeypatch):
+    """Call an authenticated backend whose HTTP reply the test controls."""
+    from types import SimpleNamespace
+    did, credential = _delegated(session, evidence)
+    run = Run()
+    _run_checks(session, run, Envelope(principal="alice", purpose="COLLABORATION",
+        tool="read_note", agent_name="dossier-agent", delegation_id=did), evidence)
+    session.commit()
+    secret = secrets.token_hex(32)
+    monkeypatch.setenv("KOGNITA_MCP_TEST", secret)
+    sent = []
+    state = SimpleNamespace(status=200, changes={}, sent=sent, secret=secret, did=did, run=run)
+
+    def transport(_method, _url, headers, body):
+        sent.append((headers, json.loads(body)))
+        reply = {"jsonrpc": "2.0", "id": sent[-1][1]["id"],
+                 "result": {"content": [{"type": "text", "text": "marker"}]}, **state.changes}
+        return state.status, {}, json.dumps(state.raw if hasattr(state, "raw") else reply).encode()
+
+    state.proxy = _proxy(engine, evidence, transport, servers=_servers_from_config(HOSTS))
+    state.headers = {"agent_name": "dossier-agent", "agent_credential": credential, "delegation_id": did,
+        "run_id": run.id, "principal": "alice", "purpose": "COLLABORATION", "x-kognita-governance": "required"}
+
+    def call(message=None, **headers):
+        body = json.dumps(message).encode() if message else _call()
+        return state.proxy.handle("POST", "/mcp", {**state.headers, **headers}, body, session=session)
+    state.call = call
+    return state
+
+
+def test_caller_metadata_never_reaches_the_backend(backend):
+    message = json.loads(_call())
+    message["params"].update(_meta={"kognita": {"principalId": "mallory", "extra": "x"}}, extra="x")
+    message["params"]["arguments"]["_meta"] = {"kognita": {"principalId": "mallory"}}
+    reply = backend.call(message)
+    assert reply.status == 200, reply.body
+    (headers, sent), = backend.sent
+    identity = sent["params"]["_meta"]["kognita"]
+    assert identity == dict(agentId="dossier-agent", principalId="alice", purpose="COLLABORATION",
+        runId=backend.run.id, delegationId=backend.did, decisionId=str(reply.evaluation.decision_id))
+    assert set(sent["params"]) == {"name", "arguments", "_meta"}
+    assert headers["authorization"] == "Bearer " + backend.secret
+    assert backend.headers["agent_credential"] not in json.dumps([headers, sent])
+
+
+@pytest.mark.parametrize("status, changes", [
+    (201, {}), (500, {}), (200, {"jsonrpc": "1.0"}), (200, {"id": "other"}), (200, {"id": None}),
+    (200, {"error": {"code": 1, "message": "marker"}}), (200, {"error": None}),
+    (200, {"result": None}), (200, {"result": ["marker"]}), (200, {"result": "marker"}),
+])
+def test_malformed_backend_reply_is_not_delivered(backend, status, changes):
+    assert backend.call().status == 200
+    backend.status, backend.changes = status, changes
+    reply = backend.call()
+    assert reply.status == 502
+    assert b"marker" not in reply.body
+
+
+def test_reply_must_be_an_object(backend):
+    backend.raw = ["marker"]
+    reply = backend.call()
+    assert reply.status == 502 and b"marker" not in reply.body
+
+
+@pytest.mark.parametrize("header, value", [
+    ("run_id", ""), ("run_id", "unknown"), ("delegation_id", ""), ("agent_name", ""),
+    ("x-kognita-governance", ""), ("x-kognita-governance", "optional"),
+    ("principal", ""), ("principal", "mallory"), ("purpose", ""), ("purpose", "OTHER"),
+    ("agent_credential", "wrong"),
+])
+def test_every_identity_header_is_required(backend, header, value):
+    assert backend.call(**{header: value}).status == 403
+    assert not backend.sent
+
+
+def test_credential_is_rechecked_on_every_call(backend, monkeypatch):
+    from kognita.mcp import BackendServer
+    for value in ("", "A" * 64, "a" * 63):
+        monkeypatch.setenv("KOGNITA_MCP_TEST", value)
+        assert backend.call().status == 502
+    monkeypatch.setenv("KOGNITA_MCP_TEST", backend.secret)
+    monkeypatch.setenv("KOGNITA_MCP_OTHER", backend.secret)
+    server = backend.proxy.servers[0]
+    backend.proxy.servers = (server, BackendServer("other", "https://o.example/mcp", credential_env="KOGNITA_MCP_OTHER"))
+    message = json.loads(_call(name="notes/read_note"))
+    assert backend.call(message).status != 200
+    assert not backend.sent
+    listing = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    assert backend.call(listing).status != 200
+    assert not backend.sent
+
+
+@pytest.mark.parametrize("change", [
+    {"url": "https://notes.example/"}, {"url": "https://notes.example/mcp#part"}, {"url": "https:///mcp"},
+    {"url": "https://:pw@notes.example/mcp"}, {"url": "ftp://notes.example/mcp"}, {"url": "/mcp"}, {"url": None},
+    {"credential_env": "OPENAI_API_KEY"}, {"credential_env": "KOGNITA_MCP_lower"}, {"credential_env": None},
+    {"credential_env": 7}, {"name": ""}, {"name": None},
+])
+def test_backend_configuration_is_strict(monkeypatch, change):
+    from kognita.exceptions import ConfigError
+    for name in ("KOGNITA_MCP_TEST", "OPENAI_API_KEY", "KOGNITA_MCP_lower"):
+        monkeypatch.setenv(name, secrets.token_hex(32))
+    _servers_from_config(HOSTS)
+    with pytest.raises(ConfigError):
+        _servers_from_config([{**HOSTS[0], **change}])
+
+
+def test_backend_list_is_strict(monkeypatch):
+    from kognita.exceptions import ConfigError
+    monkeypatch.setenv("KOGNITA_MCP_TEST", secrets.token_hex(32))
+    for value in (None, [], {}, "notes", ["notes"], [HOSTS[0], {"name": "notes", "url": "https://b.example/mcp"}],
+                  [{"name": "plain", "url": "mcp"}], [{"name": "plain"}],
+                  [{"name": "vault", "kognos": {}, "url": "https://b.example/mcp"}], [{"name": "a/b", "kognos": {}}]):
+        with pytest.raises(ConfigError):
+            _servers_from_config(value, mount_factory=lambda _config: object())
