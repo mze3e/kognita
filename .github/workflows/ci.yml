@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, 'codex/**']
 
 jobs:
   test:
@@ -175,12 +175,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kognos
-          ref: 4fb839773e711254d7a5dd306e2d8a3954e0d0d2
+          ref: 5aa7052f44c6f5cd1b6f702520f88336fcdf717e
           path: kognos
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kontexa
-          ref: ce7b9c48a92603c4037f26ce270709c5d779d576
+          ref: a110c4feee17206ca2d1ada6ff6bc48006dac457
           path: kontexa
       - uses: actions/setup-node@v4
         with:
