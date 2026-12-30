@@ -25,7 +25,7 @@ def add_parser(sub):
         if name == 'compare':
             command.add_argument('--public-key', required=True)
         if name == 'conformance':
-            command.add_argument('--profile', required=True, choices=['MAS', 'HKMA-ART', 'FSB', 'OCC', 'SEC', 'FCA'])
+            command.add_argument('--profile', required=True, choices=['MAS', 'HKMA-ART', 'FSB', 'OCC', 'SEC', 'FCA', 'ESMA', 'RBI-RAAI'])
             command.add_argument('--as-of', help='ISO timestamp, defaults to now')
         command.set_defaults(func=run)
 
