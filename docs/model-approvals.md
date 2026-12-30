@@ -25,3 +25,10 @@ One active checkpoint per run is supported. Serialize holds. A new held
 request can supersede the run's previous checkpoint. Keep the Python
 operator surface isolated from agents. The HTTP signature requirement
 does not secure direct access to that trusted process or database.
+
+New governed model holds bind the run into the recorded decision. The Python
+grant API also verifies the human signature on the current checkpoint. A
+signed read is repeatable while the checkpoint is current. It discloses
+the same review metadata and grants no authority. Protect signed reads and
+do not expose the operator channel to workloads. Reconcile older pending
+approvals before enabling the new deployment.
