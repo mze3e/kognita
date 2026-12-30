@@ -14,7 +14,7 @@ from kognita.models import EvidenceEvent, GovernanceDecision
 from kognita.registry import register, approve_deployment
 from kognita.vocabulary import Outcome
 from fixtures.agents import _DEPLOYMENT
-from test_gateway import MODEL, PATH, _gateway, _body, _live, _Upstream
+from test_gateway import MODEL, PATH, _client, _gateway, _body, _live, _Upstream
 from test_mcp import _proxy, _call, _Upstream as _McpUpstream
 
 
@@ -55,6 +55,17 @@ def _approve(session, evidence, agent, deployment=None):
     session.commit()
 
 
+@pytest.fixture(params=["standalone", "host-bound"])
+def gateway_factory(request):
+    """Run every G1 assertion with both explicit HTTP deployment modes."""
+    from kognita.tools import Run
+    def build(engine, evidence, backend):
+        if request.param == "standalone":
+            return _gateway(engine, evidence, backend, client=_client(standalone_http=True))
+        return _gateway(engine, evidence, backend, run=Run())
+    return build
+
+
 def _http(ingress, path, headers, body):
     server = ingress._make_server('127.0.0.1', 0)
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -84,7 +95,7 @@ def _decision(session):
     ('autonomy_level', None), ('review_date', None), ('deployment_hash', None),
     ('environment', None), ('environment', ' '), ('principal', None), ('principal', ' '),
     ('model', None), ('model', ' '), ('deployment_date', None)])
-def test_missing_identity_denied_http(session, evidence, engine, field, value):
+def test_missing_identity_denied_http(gateway_factory, session, evidence, engine, field, value):
     agent, headers = _setup(session, evidence)
     setattr(agent, field, value)
     # Approve the incomplete record so a stale digest cannot hide the gap.
@@ -93,7 +104,7 @@ def test_missing_identity_denied_http(session, evidence, engine, field, value):
     else:
         session.commit()
     backend = _Upstream(b'{}')
-    status, _ = _http(_gateway(engine, evidence, backend), PATH, headers, _body('hello'))
+    status, _ = _http(gateway_factory(engine, evidence, backend), PATH, headers, _body('hello'))
     assert status == 403
     assert backend.calls == []
     decision = _decision(session)
@@ -104,7 +115,7 @@ def test_missing_identity_denied_http(session, evidence, engine, field, value):
 
 @pytest.mark.parametrize('kind', ['gateway', 'mcp'])
 @pytest.mark.parametrize('change', ['none', 'expiry', 'deployment'])
-def test_review_and_deployment_http(session, evidence, engine, kind, change):
+def test_review_and_deployment_http(gateway_factory, session, evidence, engine, kind, change):
     agent, headers = _setup(session, evidence)
     if change == 'expiry':
         agent.review_date = NOW - timedelta(seconds=1)
@@ -114,7 +125,7 @@ def test_review_and_deployment_http(session, evidence, engine, kind, change):
             **_DEPLOYMENT, 'instructions': 'unapproved change'}}
         session.commit()
     backend = _Upstream(json.dumps({'model': MODEL, 'choices': []}).encode()) if kind == 'gateway' else _McpUpstream()
-    ingress = _gateway(engine, evidence, backend) if kind == 'gateway' else _proxy(engine, evidence, backend)
+    ingress = gateway_factory(engine, evidence, backend) if kind == 'gateway' else _proxy(engine, evidence, backend)
     status, raw = _http(ingress, PATH if kind == 'gateway' else '/mcp', headers,
                         _body('hello') if kind == 'gateway' else _call())
     decision = _decision(session)
@@ -149,12 +160,12 @@ def test_deployment_environment_provider_key_is_flagged(session, evidence):
     assert agent.tool_allowlist['_deployment']['environment']['OPENAI_API_KEY'] == '[REDACTED]'
 
 
-def test_blast_radius_daily_action_deny_http(session, evidence, engine):
+def test_blast_radius_daily_action_deny_http(gateway_factory, session, evidence, engine):
     agent, headers = _setup(session, evidence)
     agent.blast_radius = {'max_daily_actions': 1}
     _approve(session, evidence, agent)
     backend = _Upstream(json.dumps({'model': MODEL, 'choices': []}).encode())
-    ingress = _gateway(engine, evidence, backend)
+    ingress = gateway_factory(engine, evidence, backend)
     assert _http(ingress, PATH, headers, _body('hello'))[0] == 200
     assert _http(ingress, PATH, headers, _body('hello'))[0] == 403
     assert len(backend.calls) == 1
