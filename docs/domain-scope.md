@@ -20,3 +20,11 @@ This is an opt-in Python host interface. Persistent activation, distribution
 discovery and automatic binding at every ingress are separate work.
 A digest comparison does not authenticate an approver. Do not use this
 interface to activate an unreviewed pack or reuse snapshots across calls.
+
+## Managed activation API
+
+Use a unique, stable KOGNITA_CONTROL_DEPLOYMENT per evidence store and a host-owned KOGNITA_CONTROL_KEYS JSON object mapping individual operator identities to Ed25519 public PEMs. Keep enrollment, independent identity checks, private key custody and database administration outside workload control. Retain historical public keys for verification. Removing a key or later registering its identity as a workload blocks historical verification. Key rotation and recovery need a separate procedure.
+
+Call packs.activation.preview with the full intended name-to-content-hash map, host directories and an integer Unix expiry within one hour. Each operator should inspect both inventories, the named rules, facts and the actual files for each changed hash. Both independently sign the UTF-8 canonical_json of that exact preview. Call activate in a fresh transaction with the same inputs, a mapping of names to hex signatures and the evidence writer. Commit on success and roll back on error. Omission removes a pack. An empty map withdraws all controls. All changes require both signatures, including additions.
+
+Use active_domains on every managed snapshot and pass its complete result to bind_domains. Keep approved directories available by digest. Missing or changed data must stop the operation. This API does not automatically intercept ingress or replace legacy standalone policy administration. Use external evidence head checkpoints to detect database rollback or truncation. Chain verification alone cannot detect restoration of an older consistent database.
