@@ -61,3 +61,33 @@ The bundled banking scenarios continue to use the original fixture loader.
 The compatible rule format lets operators evaluate a data-only projection
 before a package migration. It does not activate a second policy or change
 the bundled pack's digest.
+
+## Measuring history-dependent cost
+
+From a development checkout with signing dependencies installed, run
+`python -m pytest -q -s tests/measure_domain_history.py`. This opt-in
+measurement uses the ordinary managed clinic fixture, a synthetic resolver
+and a fresh policy snapshot on each decision. It confirms that the domain
+check ran. It measures snapshot loading plus decision evaluation in one
+session. It excludes event insertion, HTTP, providers and request logging.
+
+One Linux Python 3.12 run gave the following milliseconds after two warmups
+per size, with 20 samples and nearest-rank p95.
+
+| Added history events | Median | p95 |
+| ---: | ---: | ---: |
+| 0 | 13.508 | 17.935 |
+| 100 | 30.174 | 44.721 |
+| 1,000 | 84.905 | 179.278 |
+
+Plan capacity using representative history sizes. This small sample is
+descriptive and does not predict deployment latency. The existing gateway
+benchmark and thresholds remain separate. Complete verification still runs
+on each decision. Optimization is deferred until an independently reviewed
+design preserves all current checks.
+
+For private-banking rule or PWM mapping changes, review the corresponding
+external coverage inventory first. Update the ontology revision in
+`.github/workflows/pwm-coverage.yml` with the reviewed claims. This job
+compares the PR contents to the pinned external inventory. The ontology
+repository checks the reverse direction against its own Kognita pin.
