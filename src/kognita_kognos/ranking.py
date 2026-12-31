@@ -82,8 +82,10 @@ def export_snapshot(session, destination, *, embedder):
     store = PassageStore(destination, embedder.model, embedder.dimension)
 
     def rows():
-        statement = select(KnowledgeItem).order_by(KnowledgeItem.id).execution_options(
-            populate_existing=True, yield_per=256)
+        statement = select(
+            KnowledgeItem.title, KnowledgeItem.body, KnowledgeItem.embedding,
+            KnowledgeItem.embedding_model, KnowledgeItem.embedding_dim,
+        ).order_by(KnowledgeItem.id).execution_options(yield_per=256)
         result = session.exec(statement)
         try:
             for item in result:
@@ -96,7 +98,8 @@ def export_snapshot(session, destination, *, embedder):
     return store.build(rows())
 
 
-def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=None, use_case=""):
+def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=None, use_case="",
+                 top_k=None, min_score=None):
     """Compare the default consumer's ordered results offline for one serving scope.
 
     Run on a stationary copy with the same deterministic local embedder.
@@ -111,6 +114,10 @@ def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=Non
         if not isinstance(query, str) or not query.strip():
             raise ValueError(f"Invalid parity query {number}")
         scope = dict(zone=zone, ceiling=ceiling, use_case=use_case)
+        if top_k is not None:
+            scope["top_k"] = top_k
+        if min_score is not None:
+            scope["min_score"] = min_score
         expected = retrieve(session, query, embedder=reader.embedder, **scope)
         actual = retrieve(session, query, embedder=reader, **scope)
         if expected != actual:
@@ -119,3 +126,41 @@ def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=Non
     if not counts or not any(counts):
         raise ValueError("Include at least one matching query for this scope")
     return tuple(counts)
+
+
+@dataclass(frozen=True)
+class SearchSample:
+    """An offline rehearsal for a serving scope and its retrieval settings."""
+    zone: str
+    queries: tuple[str, ...]
+    ceiling: object = None
+    use_case: str = ""
+    top_k: int | None = None
+    min_score: float | None = None
+
+
+def prepare_snapshot(session, destination, *, embedder, samples):
+    """Expose a new generation only after every supplied scope passes parity.
+
+    Use a stationary offline corpus and a deterministic, local base embedder.
+    The caller owns selection and retirement of generations.
+    """
+    import os
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    if callable(getattr(embedder, "score_authorized_passages", None)):
+        raise ValueError("Compare against the original embedder")
+    scopes = tuple(samples)
+    if not scopes:
+        raise ValueError("Provide at least one serving scope")
+    target = Path(destination).absolute()
+    with TemporaryDirectory(dir=target.parent) as work:
+        staged = Path(work) / "candidate.sqlite"
+        export_snapshot(session, staged, embedder=embedder)
+        reader = SnapshotRanking(embedder, str(staged))
+        for scope in scopes:
+            check_parity(session, reader, scope.queries, zone=scope.zone, ceiling=scope.ceiling,
+                         use_case=scope.use_case, top_k=scope.top_k, min_score=scope.min_score)
+        os.link(staged, target)
+    return SnapshotRanking(embedder, str(target))

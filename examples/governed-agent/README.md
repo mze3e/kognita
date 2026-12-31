@@ -17,3 +17,19 @@ The script runs four scenarios:
 4. AI gateway. A prompt containing `ana@example.org` is sent through the gateway already in Kognita. A local stand-in stands in for the provider, so no provider key is required. The stand-in receives the redacted prompt. `MODEL_CALL` evidence stores the manifest hash, not the prompt.
 
 The gateway call is made before the row is edited, so the manifest is on the chain that verify then reports as broken.
+
+### Search with a local Kognos generation
+
+Use a fresh scaffold and the matching Kognos checkout. The optional example
+import requires its document extra. The following runs only the ordinary
+search workflow, with the synthetic study and no provider.
+
+```sh
+python search.py import-example
+python search.py build study.sqlite
+python search.py query study.sqlite
+```
+
+Run the import once. Skip it to use just the seeded rows. Build at a new
+path after any changes. Each query reopens the generation and uses the
+ordinary broker. Keep the original store and reader for rollback.

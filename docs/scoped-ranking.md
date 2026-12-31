@@ -82,3 +82,28 @@ The helper runs retrieval twice. Do not use it to serve requests, or with
 a paid provider. Applications with custom indexes or nondefault cutoffs
 need their own comparison using those settings. Keep the original reader
 until each consumer passes its own checks.
+
+### Prepare a generation for a consumer
+
+Use the original deterministic local model on a stationary database. Pass
+the application's actual scopes, limits and cutoffs. Include a query with
+hits in every sample. The target must be new and support local hard links.
+
+```python
+from kognita_kognos.ranking import SearchSample, prepare_snapshot
+
+with Session(engine) as source:
+    reader = prepare_snapshot(
+        source, destination, embedder=embedding_model,
+        samples=[SearchSample("SG", ("daily limit", "monthly limit"), top_k=5)],
+    )
+```
+
+Only a successful comparison of every supplied sample exposes the new file.
+This checks the chosen examples, not every possible query. Select the
+returned reader for `ask` and `retrieve`, or reopen it with `SnapshotRanking`
+in another process. The governed-agent scaffold's `search.py` demonstrates
+this transition. Source IDs, classification, citations, evidence and source
+retirement still depend on the Kognita ledger. Keep native imports, retrieval
+and custom index compatibility until all consumers have migrated, including
+the separately pinned Eastwind application. No automatic cutover occurs.
