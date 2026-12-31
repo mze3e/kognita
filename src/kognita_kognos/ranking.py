@@ -1,7 +1,7 @@
 """Explicit local bridge for corpora indexed before the Kognos cutover."""
 from dataclasses import dataclass
 
-from kognita.protocols import Embedder
+from kognita.protocols import Embedder, VectorIndex
 
 
 @dataclass(frozen=True)
@@ -99,8 +99,8 @@ def export_snapshot(session, destination, *, embedder):
 
 
 def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=None, use_case="",
-                 top_k=None, min_score=None):
-    """Compare the default consumer's ordered results offline for one serving scope.
+                 top_k=None, min_score=None, reference_index: VectorIndex | None = None):
+    """Compare the existing consumer's ordered results offline for one serving scope.
 
     Run on a stationary copy with the same deterministic local embedder.
     Return only counts. A mismatch stops the check at its one-based position.
@@ -118,7 +118,9 @@ def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=Non
             scope["top_k"] = top_k
         if min_score is not None:
             scope["min_score"] = min_score
-        expected = retrieve(session, query, embedder=reader.embedder, **scope)
+        # An explicit index overrides the embedder's scorer. Use it only on
+        # the reference side so the candidate always reads the generation.
+        expected = retrieve(session, query, embedder=reader.embedder, index=reference_index, **scope)
         actual = retrieve(session, query, embedder=reader, **scope)
         if expected != actual:
             raise ValueError(f"Retrieval mismatch at query {number}")
@@ -137,6 +139,7 @@ class SearchSample:
     use_case: str = ""
     top_k: int | None = None
     min_score: float | None = None
+    reference_index: VectorIndex | None = None
 
 
 def prepare_snapshot(session, destination, *, embedder, samples):
@@ -161,6 +164,7 @@ def prepare_snapshot(session, destination, *, embedder, samples):
         reader = SnapshotRanking(embedder, str(staged))
         for scope in scopes:
             check_parity(session, reader, scope.queries, zone=scope.zone, ceiling=scope.ceiling,
-                         use_case=scope.use_case, top_k=scope.top_k, min_score=scope.min_score)
+                         use_case=scope.use_case, top_k=scope.top_k, min_score=scope.min_score,
+                         reference_index=scope.reference_index)
         os.link(staged, target)
     return SnapshotRanking(embedder, str(target))

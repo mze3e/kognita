@@ -62,3 +62,36 @@ def test_scaffold_import_and_build(tmp_path):
             assert items[0].zones == ["SG"]
     finally:
         engine.dispose()
+
+
+def test_custom_reference_index_is_used_only_for_existing_results(session, tmp_path):
+    from kognita.vectors import NumpyVectorIndex
+
+    class ExistingIndex(NumpyVectorIndex):
+        def __init__(self):
+            self.calls = 0
+
+        def search(self, query_vector, candidates, *, top_k):
+            self.calls += 1
+            return super().search(query_vector, candidates, top_k=top_k)
+
+    class LexicalOnly:
+        def search(self, query_vector, candidates, *, top_k):
+            return []
+
+    model = HashingEmbedder()
+    index_item(session, title="minutes", body="agenda", zones=["SG"], embedder=model)
+    session.commit()
+    reference = ExistingIndex()
+    reader = prepare_snapshot(session, tmp_path / "same.sqlite", embedder=model,
+                              samples=[SearchSample("SG", ("agenda",), top_k=1, reference_index=reference)])
+    assert reference.calls == 1
+    assert check_parity(session, reader, ["agenda"], zone="SG", reference_index=reference) == (1,)
+    assert reference.calls == 2
+
+    different = tmp_path / "different.sqlite"
+    with pytest.raises(ValueError, match="Retrieval mismatch at query 1"):
+        prepare_snapshot(session, different, embedder=model, samples=[
+            SearchSample("SG", ("agenda",), min_score=0, reference_index=LexicalOnly())])
+    assert not different.exists()
+    assert retrieve(session, "agenda", zone="SG", embedder=reader)

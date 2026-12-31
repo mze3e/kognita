@@ -79,8 +79,12 @@ This compares the default top results in order, including scores as displayed,
 source details and location fields. Include representative queries with hits.
 An empty scope cannot demonstrate parity. A mismatch stops the rehearsal.
 The helper runs retrieval twice. Do not use it to serve requests, or with
-a paid provider. Applications with custom indexes or nondefault cutoffs
-need their own comparison using those settings. Keep the original reader
+a paid provider. For a custom local index, pass
+`reference_index=existing_index` and the actual `top_k` and `min_score`
+to `check_parity` or `SearchSample`. The reference lookup uses that index.
+The candidate lookup always reads the Kognos generation. A mismatch
+leaves the proposed destination absent. At cutover, omit `index` from
+serving calls so it cannot override the snapshot scorer. Keep the original reader
 until each consumer passes its own checks.
 
 ### Prepare a generation for a consumer
@@ -107,3 +111,81 @@ this transition. Source IDs, classification, citations, evidence and source
 retirement still depend on the Kognita ledger. Keep native imports, retrieval
 and custom index compatibility until all consumers have migrated, including
 the separately pinned Eastwind application. No automatic cutover occurs.
+
+## Integration order and rollout holds
+
+Use the existing PR bases in order. Recheck the combined tree and the
+pinned cross-repository jobs after any rebase. The following is a source
+integration plan. A merge alone makes no deployment or package switch.
+
+1. Land **kognita-ontologies #5** before Kognos #16. Its converter tests
+   accept ordered lists and tuples. The shared order note lives on the
+   coverage branch to avoid conflicting README additions. Start Kognos
+   at #14, then integrate #16 and #17. The separate search branch
+   follows #14, #15, #18 and **#19**, in that order. #19 batches SQLite
+   reads and restores repeated positions before scoring.
+2. Keep the Kontexa stack in adjacent order from #7 through #17. In
+   particular, integrate #7, #8, #9 and #10 in sequence where the same
+   patches have different commit IDs. Check both parents of #14.
+3. Integrate Kognita #185 first. The search branch follows #188, #207
+   and **#209**. #209 exercises Kognos #19. The connected branch follows
+   #187, #192, #193, #194, #195, #199 and #204. Keep #191's knowledge
+   boundary decision and the independent #205 policy work in the
+   cumulative check.
+4. On the assurance branch integrate Kognita #189, #190 and #196 before
+   #200 and the domain stack. The domain order is #197, #198, #201,
+   #202, #203, #206 and #208. Integrate kognita-ontologies #4, #6, #7
+   and **#8** in sequence. #8 stages the banking rehearsal. Integrate
+   **Kognita #210** after #208 and ontology #8. Check both the inventory
+   and the comparison of decisions and citations. Keep the pinned public
+   inputs until replacement commits have passed both jobs.
+
+### Before retiring native search
+
+* Keep the existing APIs for Eastwind while it pins Kognita 0.9.0. Its
+  proposal does not migrate the application. Require a separately reviewed
+  exercise of import, indexing, retrieval, broker answers, continuation,
+  source links and rollback in that application before removing any API.
+* For each custom index, compare the old consumer's real index, scopes,
+  cutoffs and limits with a staged reader. Retain the old route on any
+  mismatch. Verify ordering, displayed scores, source IDs and locators.
+  Reopen the file in a fresh process. A serving call with an explicit
+  index still takes precedence over the generation.
+* The generation stores scoring inputs only. Preserve the Kognita ledger.
+  Demonstrate fresh generation creation, deletion and retirement of obsolete
+  copies, filesystem support for hard links and a rollback using the same
+  embedding model and source corpus. Keep native search until all affected
+  consumers and the deployment owner have completed these checks.
+
+### Before moving the live banking pack
+
+Ontology #8 is an offline ten-rule preview. Never activate it as the
+complete pack. Keep all sixteen bundled rules in force. The remaining
+six are contact frequency, KYC onboarding, suitability reports, client
+communication, communication content and AI disclosure. They depend on
+the count window, human workflows or delivery-time checks. Require all
+six plus existing scenarios and citation parity in the candidate package.
+Wait for the owner's package release approval, then coordinate one switch
+with the original complete pack available for rollback. Do not maintain
+two active copies.
+
+### SQLite concurrency check
+
+Before expanding parallel traffic, run the unchanged 24-call HTTP
+overlap test on a file-backed database on the intended host.
+
+```sh
+python -m pytest -q tests/test_proxy_overlap.py
+```
+
+An intermittent HTTP 503 with SQLite reporting a locked database was
+observed on both the prior combined tree and the search migration tree.
+In ten alternating, fresh-process runs per tree on one Linux host, three
+baseline runs and four migration runs had a failure. The 24 calls per run
+produced eight baseline and five migration HTTP 503 responses. A local
+SQLAlchemy timing observer recorded five-second SQLite writer waits. The
+same core and test files ran in both trees. These observations establish a
+pre-existing contention limit on that host, not its cause elsewhere. An isolated pass
+does not establish capacity. Hold parallel rollout if any response or
+completion record is missing. Check completion evidence before considering
+a retry. Keep the existing separate mounted-write conditions in ADR 0009.
