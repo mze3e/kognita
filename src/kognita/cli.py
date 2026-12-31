@@ -390,7 +390,7 @@ def cmd_scaffold(args: argparse.Namespace) -> int:
     if source is None:
         print(f"unknown template {args.template}", file=sys.stderr)
         return 2
-    dest = Path(args.dest)
+    dest = Path(args.dest).resolve()
     if dest.exists() and any(dest.iterdir()):
         print(f"{dest} is not empty", file=sys.stderr)
         return 2

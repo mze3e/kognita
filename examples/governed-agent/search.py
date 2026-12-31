@@ -29,8 +29,11 @@ def main():
                 print("Imported", len(items), "study sections")
                 return 0
             if args.action == "build":
-                prepare_snapshot(session, args.generation, embedder=model,
-                                 samples=[SearchSample(app.SITE, (app.QUESTION, "sharing charter"))])
+                try:
+                    prepare_snapshot(session, args.generation, embedder=model,
+                                     samples=[SearchSample(app.SITE, (app.QUESTION, "sharing charter"))])
+                except FileExistsError:
+                    parser.error(f"{args.generation} already exists. Choose a new generation path.")
                 print("Ready after parity checks for", app.SITE)
                 return 0
             evidence = EvidenceWriter(engine)
