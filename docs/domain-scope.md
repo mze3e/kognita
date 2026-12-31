@@ -91,3 +91,19 @@ external coverage inventory first. Update the ontology revision in
 `.github/workflows/pwm-coverage.yml` with the reviewed claims. This job
 compares the PR contents to the pinned external inventory. The ontology
 repository checks the reverse direction against its own Kognita pin.
+
+### Offline comparison with the external banking projection
+
+With kognita-ontologies #8 checked out alongside this repository, run
+
+```sh
+BANKING_ONTOLOGIES_ROOT=../kognita-ontologies python -m pytest -q tests/test_banking_rehearsal.py
+```
+
+This uses a temporary directory and a synthetic discussion. It checks the
+full sixteen-rule inventory, the ten data-only rule inputs, their individual
+results and citations, and the overall outcome with and without the extra
+checks. No deployment registration changes. The six remaining rules and
+the original fixture projection still require the bundled pack. Never
+substitute the preview for that pack. Coordinate relocation with an approved
+package release and an explicit consumer rollback plan.
