@@ -281,6 +281,8 @@ def conformance_report(session, name, profile, *, as_of=None):
                 f'kognita.assurance ({control})', 'status': 'evidenced' if refs else 'gap',
                 'evidence_sequences': refs, 'boundary_evidence': _KINDS.get(control),
                 'mapping_reference': f'docs/control-frameworks.md (IX); docs/ROADMAP.md ({control})'})
+    from kognita.assurance.recourse import cases
     return {'profile': profile, 'profile_version': PROFILES[profile]['version'], 'agent': name,
+            **({'grievances': cases(rows)} if profile == 'RBI-RAAI' else {}),
             'as_of': at.isoformat(), 'through_sequence': max((r.sequence for r in all_rows), default=0),
             'expectations': mapped, 'interpretation': 'Theme-level evidence mapping; not a legal opinion or certification.'}
