@@ -62,6 +62,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
@@ -210,6 +211,7 @@ class ClientConfiguration:
     actor_location: str = ""
     agent_name: str | None = None
     system_trigger: str | None = None
+    standalone_http: bool = False
 
     def __post_init__(self) -> None:
         names = set(self.agent_names)
@@ -718,14 +720,28 @@ def _apply_usage(run: Run, *, tokens: int | None, cost_usd: float | None) -> Non
         run.cost_usd_used += cost_usd
 
 
+class _NoProviderRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+@lru_cache(maxsize=1)
+def _provider_opener() -> urllib.request.OpenerDirector:
+    # Built once, as urlopen does. Each new opener loads the CA store again.
+    return urllib.request.build_opener(_NoProviderRedirect())
+
+
 def _urllib_transport(
     method: str, url: str, headers: Mapping[str, str], body: bytes
 ) -> tuple[int, Mapping[str, str], bytes]:
     request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with _provider_opener().open(request, timeout=60) as response:
             return response.status, dict(response.headers), response.read()
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            exc.close()
+            return 502, {}, b'{"error":"provider redirect refused"}'
         raw = exc.read()
         return exc.code, dict(exc.headers), raw
     except urllib.error.URLError as exc:
@@ -749,6 +765,43 @@ def _annotate_endpoint(response: GatewayResponse, flagged: bool) -> GatewayRespo
     headers = dict(response.headers)
     headers["x-kognita-unregistered-ai-endpoint"] = "true" if flagged else "false"
     return replace(response, headers=headers)
+
+
+def _governed_reply(session, response):
+    """Only persisted gateway decisions may attest a non-streaming completion."""
+    from kognita.models import Approval, EvidenceEvent, as_utc
+    from sqlmodel import select
+
+    evaluation = response.evaluation
+    if evaluation is None or not evaluation.decision_id:
+        raise _EvidenceStoreUnavailable("no recorded model decision")
+    event_id = session.exec(select(EvidenceEvent.id).where(
+        EvidenceEvent.correlation_id == evaluation.request_id,
+        EvidenceEvent.event_type == EventType.POLICY_DECISION,
+    ).order_by(EvidenceEvent.sequence.desc()).limit(1)).first()
+    citations = list(dict.fromkeys(c.citation for c in evaluation.basis() if c.citation))
+    if not event_id or not citations:
+        raise _EvidenceStoreUnavailable("missing decision evidence")
+    refs = dict(decisionId=str(evaluation.decision_id), evidenceId=str(event_id),
+                outcome=evaluation.outcome.value, citations=citations)
+    if evaluation.approval_required:
+        approval = session.exec(select(Approval).where(
+            Approval.decision_id == evaluation.decision_id,
+            Approval.envelope_hash == evaluation.envelope_hash,
+        )).one()
+        refs.update(approvalId=str(approval.id), expiresAt=as_utc(approval.expires_at).isoformat())
+    try:
+        payload = json.loads(response.body)
+    except (ValueError, UnicodeError):
+        payload = None
+    if not isinstance(payload, dict):
+        return _json_response(502, {"error": "expected a JSON model response"})
+    # Never trust references supplied by a model provider.
+    for key in ("decisionId", "evidenceId", "approvalId", "citations"):
+        payload.pop(key, None)
+    payload["governance"] = refs
+    return replace(response, body=json.dumps(payload).encode(),
+                   headers={**response.headers, "x-kognita-governance": "required"})
 
 
 def _denied(evaluation: Evaluation) -> GatewayResponse:
@@ -1013,6 +1066,15 @@ class Gateway:
         run: Run | None = None,
     ) -> GatewayResponse:
         """Govern one request. A supplied ``session`` is left for the caller to commit."""
+        # A remote caller cannot select a legacy deployment by dropping a
+        # header. Injected sessions and runs are trusted in-process APIs.
+        incoming = _headers(headers)
+        if session is None and run is None and self.run is None:
+            if self.client.standalone_http is True:
+                if path == "/v1/runs" or "x-kognita-governance" in incoming:
+                    return _json_response(403, {"error": "standalone endpoint"})
+            elif incoming.get("delegation_id") and incoming.get("x-kognita-governance") != "required":
+                return _json_response(403, {"error": "governed run required"})
         self._flush_deferred()
         self._flush_incidents()
         failures = len(self.evidence.telemetry_failures)
@@ -1082,6 +1144,7 @@ class Gateway:
         _model_retry: bool = False,
     ) -> GatewayResponse:
         headers = _headers(raw_headers)
+        governed = headers.get("x-kognita-governance") == "required"
         if method.upper() != "POST":
             return _json_response(405, {"error": "the gateway only proxies model calls"})
         try:
@@ -1189,6 +1252,12 @@ class Gateway:
                 403, {"error": "run is not bound to this client" if unbound else "run not found"}
             )
 
+        if governed and run is None and self.run is None:
+            from kognita.models import _RunScope
+            if bound_run is None or self._store(lambda: session.get(
+                    _RunScope, bound_run.id, populate_existing=True)) is None:
+                return _json_response(403, {"error": "a host-bound run is required"})
+
         domain = envelope
         if envelope.subject_type == "model":
             domain = replace(envelope, subject_type=None, subject_id=None)
@@ -1250,6 +1319,8 @@ class Gateway:
         received = False
 
         def finish(response: GatewayResponse) -> GatewayResponse:
+            if governed and response.status in (200, 403) and response.evaluation is not None:
+                response = self._store(lambda: _governed_reply(session, response))
             if received:
                 delivery = {
                     "_delivered": response.response_classifier is not None,
@@ -1417,7 +1488,7 @@ class Gateway:
                         )
                     )
             except _EvidenceStoreUnavailable:
-                if not self._is_degraded(purpose):
+                if governed or not self._is_degraded(purpose):
                     raise
                 self._abandon(session)
                 self._enqueue(
@@ -1446,7 +1517,7 @@ class Gateway:
                 consumed = True
                 self._store(lambda: _save_run(session, bound_run))
         except _EvidenceStoreUnavailable:
-            if not self._is_degraded(purpose):
+            if governed or not self._is_degraded(purpose):
                 raise
             self._abandon(session)
             classification = _degraded_label(
