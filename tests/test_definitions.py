@@ -407,7 +407,9 @@ def test_affected_lists_only_previous_versions(tmp_path, capsys):
 
 
 def test_cli_register_list_and_affected(store, capsys):
-    session, writer, path = store
+    session, _, path = store
+    # Keep the example claim inside the 2026 CLI reporting window.
+    writer = EvidenceWriter(session.get_bind(), clock=_Clock(datetime(2026, 6, 1, tzinfo=timezone.utc)))
     record_claim(session, _claim("AUM was 10", ("AUM", "1")), evidence=writer, interaction_id="i1")
     session.commit()
     assert main(["definition", "list", "--db", path]) == 0
