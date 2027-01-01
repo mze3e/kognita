@@ -321,6 +321,8 @@ def _load_directory(
     rule_overlays: tuple[Mapping[str, Evaluator], ...],
 ) -> Pack:
     meta = _meta((root / "pack.toml").read_bytes(), root)
+    if origin != "domain" and any(key in meta for key in ("facts", "ontology", "covers")):
+        raise PackError("Domain controls require scoped activation")
     read_pack_files(root)
     policies = _policies(root.name, root / "policy")
     return Pack(
