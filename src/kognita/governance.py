@@ -23,6 +23,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Callable, Sequence
+from weakref import WeakKeyDictionary
 
 from sqlalchemy import inspect as sa_inspect
 from sqlmodel import Session, select
@@ -85,6 +86,39 @@ class PolicySnapshot:
         return tuple(p for p in self.policies if p.is_effective(at))
 
 
+#: Host enrollment of the managed domain set, by engine. See kognita.packs.ingress.
+_DOMAIN_INGRESS: Any = WeakKeyDictionary()
+_CONTROL_STREAM = "controls:activation:v1"
+
+
+@dataclass(frozen=True)
+class _Unbound:
+    """Signed controls are active and this process was never enrolled to apply them."""
+
+    def checks(self, envelope: Envelope, at: datetime) -> list[Check]:
+        return [Check(check="DOMAIN-UNBOUND", regime="INTERNAL",
+                      citation="DOMAIN-UNBOUND", result=CheckResult.FAIL)]
+
+    def resumed(self, digest: Any) -> _Unbound:
+        return self
+
+
+def _load_domains(session: Session, agents: dict[str, Agent], authority: tuple) -> Any:
+    # The dialect outlives a pool dispose and is shared by option engines.
+    ingress = _DOMAIN_INGRESS.get(session.get_bind().engine.dialect)
+    if ingress is not None:
+        return ingress(session, agents, authority)
+    from kognita.models import EvidenceEvent
+    latest = session.exec(select(EvidenceEvent.payload).where(
+        EvidenceEvent.correlation_id == _CONTROL_STREAM
+    ).order_by(EvidenceEvent.sequence.desc()).limit(1)).first()
+    if latest is None:
+        return None
+    change = latest.get("change")
+    # Only a recorded withdrawal of every control leaves nothing to apply.
+    return None if isinstance(change, dict) and change.get("after") == {} else _Unbound()
+
+
 def load_snapshot(session: Session, *, as_of: datetime | None = None,
                   _evidence=None, _agent_name=None, _load_assurance=True) -> PolicySnapshot:
     """Read the policy set and agent registry in force at ``as_of``.
@@ -108,10 +142,12 @@ def load_snapshot(session: Session, *, as_of: datetime | None = None,
     from kognita.authority import _load
     from kognita._limits import _load_usage
     from kognita.assurance.runtime import load_state
+    authority = _load(session, _agent_name, at, _evidence)
     return PolicySnapshot(
+        _domains=_load_domains(session, agents, authority) if _load_assurance else None,
         _assurance=load_state(session, agents, at) if _load_assurance else {},
         _usage=_load_usage(session, agents, at),
-        _authority=_load(session, _agent_name, at, _evidence),
+        _authority=authority,
         policies=policies,
         agents=agents,
         revocations=load_revocations(session, at),

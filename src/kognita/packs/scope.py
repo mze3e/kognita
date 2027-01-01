@@ -87,13 +87,18 @@ class _Bound:
 def bind_domains(snapshot, session, active, *, client_domains, agent_name=None,
                  credential=None, registrations=None, trigger_domains=(), facts, client_facing=True):
     """Bind one fresh decision to host-only facts and a verified workload."""
-    import copy
     if agent_name is not None:
         if agent_name not in snapshot.agents or not verify(session, agent_name, credential):
             raise PackError("Invalid domain workload")
         sources = [client_domains, (registrations or {}).get(agent_name)]
     else:
         sources = [client_domains, *(trigger_domains or (None,))]
+    return replace(snapshot, _domains=_bind(active, sources, facts, client_facing, agent_name))
+
+
+def _bind(active, sources, facts, client_facing, agent_name):
+    """Select the union of declared domains; any missing declaration selects all."""
+    import copy
     for source in sources:
         if source is not None and (not isinstance(source, (list, tuple, set, frozenset))
                 or any(not isinstance(s, str) or not s.strip() or s.strip() != s for s in source)):
@@ -125,7 +130,7 @@ def bind_domains(snapshot, session, active, *, client_domains, agent_name=None,
             digest = canonical_hash([domain.name, domain.pack.name, domain.pack.version,
                                      dict(domain.facts), policy.model_dump(mode="json"), values])
             rules.append((policy, tuple(values.items()), None in values.values(), digest))
-    return replace(snapshot, _domains=_Bound(agent_name, tuple(rules), client_facing, unknown))
+    return _Bound(agent_name, tuple(rules), client_facing, unknown)
 
 
 def read_domain(root, *, expect):

@@ -7,6 +7,7 @@ from sqlmodel import select
 
 from kognita.canonical import canonical_hash, canonical_json
 from kognita.evidence import _serialize_postgres_writes, _verify_chain
+from kognita.governance import _CONTROL_STREAM as _STREAM
 from kognita.memory import _norm
 from kognita.models import Agent, EvidenceEvent
 from kognita.packs.catalog import PackError
@@ -14,7 +15,6 @@ from kognita.packs.scope import read_domain
 from kognita.signing import _crypto, _key_id
 from kognita.vocabulary import ActorType, EventType
 
-_STREAM = "controls:activation:v1"
 
 
 def _deployment():
