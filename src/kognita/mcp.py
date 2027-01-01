@@ -110,6 +110,7 @@ class BackendServer:
 
     name: str
     url: str
+    mount: Any = None
 
 
 @dataclass(frozen=True)
@@ -280,7 +281,7 @@ def _actor_from_config(value: Any) -> ClientConfiguration:
     )
 
 
-def _servers_from_config(value: Any) -> tuple[BackendServer, ...]:
+def _servers_from_config(value: Any, *, mount_factory=None) -> tuple[BackendServer, ...]:
     if not isinstance(value, list) or not value:
         raise ConfigError("servers must name one or more backend servers")
     servers: list[BackendServer] = []
@@ -294,6 +295,13 @@ def _servers_from_config(value: Any) -> tuple[BackendServer, ...]:
             raise ConfigError("each backend server needs a name")
         if name in seen:
             raise ConfigError(f"backend server {name!r} is named more than once")
+        if "kognos" in item:
+            if set(item) != {"name", "kognos"} or "/" in name:
+                raise ConfigError("A Kognos mount has no upstream URL")
+            factory = mount_factory or import_module("kognita_kognos").Mount
+            servers.append(BackendServer(name, "", factory(item["kognos"])))
+            seen.add(name)
+            continue
         if not isinstance(url, str) or "://" not in url:
             raise ConfigError(f"backend server {name!r} needs a url")
         seen.add(name)
@@ -419,6 +427,48 @@ def _package_version() -> str:
     return __version__
 
 
+def _latest_decision_event(session, request_id):
+    from sqlmodel import select
+    from kognita.models import EvidenceEvent
+    from kognita.vocabulary import EventType
+    return session.exec(select(EvidenceEvent.id).where(
+        EvidenceEvent.correlation_id == request_id,
+        EvidenceEvent.event_type == EventType.POLICY_DECISION,
+    ).order_by(EvidenceEvent.sequence.desc()).limit(1)).first()
+
+
+def _begin_mounted_write(engine, release, agent_name, credential, run_id, identities, clock, valid=None):
+    """Serialize the final claim with committed SQLite interventions."""
+    from kognita.credentials import verify
+    from kognita.models import Agent, RunRecord
+    from sqlmodel import select
+    if engine.dialect.name != "sqlite":
+        raise PermissionError("KOGNOS-UNSUPPORTED-STORE")
+    with Session(engine) as current:
+        current.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        agent = current.exec(select(Agent).where(Agent.name == agent_name)).first()
+        run = current.get(RunRecord, run_id)
+        if (not agent or agent.kill_switch or not run or run.control_state != "live"
+                or not verify(current, agent_name, credential)
+                or not _mounted_authority_live(current, identities, clock())
+                or (valid is not None and not valid())):
+            raise PermissionError("KOGNOS-AUTHORITY")
+        release.begin()
+
+
+def _mounted_authority_live(session, identities, at):
+    from kognita.authority import _live
+    from kognita.models import _Authority
+
+    if not identities:
+        return False
+    for identity in identities:
+        row = session.get(_Authority, identity, populate_existing=True)
+        if row is None or row.ended or not _live(row.body, at):
+            return False
+    return True
+
+
 class McpProxy:
     """MCP server that fronts the backends named in its config.
 
@@ -440,6 +490,8 @@ class McpProxy:
     ) -> None:
         if not servers:
             raise ConfigError("servers must name one or more backend servers")
+        if engine.dialect.name != "sqlite" and any(getattr(s.mount, "writes", None) for s in servers):
+            raise ConfigError("Mounted Kognos writes require SQLite evidence")
         self.engine = engine
         self.evidence = _FailClosedEvidence(evidence)
         self.servers = tuple(servers)
@@ -546,7 +598,7 @@ class McpProxy:
             status=503,
         )
 
-    def _denied(self, rpc_id: Any, evaluation: Evaluation) -> McpResponse:
+    def _denied(self, rpc_id: Any, evaluation: Evaluation, *, references=None) -> McpResponse:
         citations = [check.citation for check in evaluation.basis()]
         return _rpc_error(
             rpc_id,
@@ -557,6 +609,7 @@ class McpProxy:
                 "citations": citations,
                 "request_id": evaluation.request_id,
                 "checks": [check.to_dict() for check in evaluation.basis()],
+                **(references or {}),
             },
             status=403,
             evaluation=evaluation,
@@ -646,6 +699,17 @@ class McpProxy:
                      "_require_client_run": True},
         )
 
+        mount = None
+        if rpc_method == "tools/call":
+            try:
+                server, bare = self._route(envelope_tool)
+            except _InvalidParams:
+                pass  # Preserve the existing governed invalid-route response.
+            else:
+                mount = server.mount
+                if mount is not None and (admitted or not mount.admits(envelope, bare)):
+                    identity_checks.append(Check(check="KOGNOS-SCOPE", regime="INTERNAL",
+                        result=CheckResult.FAIL, citation="KOGNOS-SCOPE"))
         state = {"proxied": False}
         lifecycle = {}
         registry = ToolRegistry()
@@ -655,7 +719,7 @@ class McpProxy:
             from kognita.vocabulary import ActorType, EventType
             transport = _HttpCall() if self.transport is _urllib_transport else self.transport
             state['_transport'] = transport
-            cancel = getattr(transport, '_cancel', None)
+            cancel = None if mount is not None else getattr(transport, '_cancel', None)
             seconds = permission.get('max_duration', 30.0)
             if bound_run is not None and bound_run.wall_clock_seconds is not None:
                 from kognita.models import as_utc
@@ -692,17 +756,87 @@ class McpProxy:
                     row = sess.get(RunRecord, bound_run.id, populate_existing=True)
                     if row is None or row.control_state != 'live':
                         return False
+                if mount is not None:
+                    return _mounted_authority_live(sess, authority_ids, self.evidence.clock())
                 for identity in authority_ids:
                     row = sess.get(_Authority, identity, populate_existing=True)
                     if row is not None and row.ended:
                         return False
                 return True
+            refs = None
+            read_stop = None
+            if mount is not None and release is None:
+                from threading import Event
+                read_stop = Event()
+                # Request interruption only. Settlement requires worker exit.
+                def cancel(_rpc_id):
+                    read_stop.set()
+                    return False
+            if release is not None:
+                try:
+                    event_id = _latest_decision_event(sess, evaluation.request_id)
+                except Exception as exc:
+                    raise _EvidenceStoreUnavailable(rpc_id=rpc_id) from exc
+                if not event_id or not evaluation.decision_id or not bound_run:
+                    raise _BackendUnavailable("Missing write authority")
+                refs = str(evaluation.decision_id), str(event_id)
+                cancel = release.cancel
+                if not live():
+                    # Use the same pre-dispatch timeout path and retire the
+                    # spent approval only when the gate confirms cancellation.
+                    seconds = 0
+
+            engine = sess.get_bind()
+
+            client_id = None
+            if mount is not None:
+                delegation = sess.get(_Authority, env.delegation_id, populate_existing=True)
+                if not delegation or not delegation.body.get("client"):
+                    raise _BackendUnavailable("Missing delegation scope")
+                client_id = delegation.body["client"]
+
+            # A shared in-memory SQLite pool gives both Sessions the same
+            # connection. Do not interleave polling with its gate transaction.
+            from contextlib import nullcontext
+            from threading import Lock
+            from sqlalchemy.pool import StaticPool
+            guard = Lock() if release is not None and isinstance(engine.pool, StaticPool) else nullcontext()
+
+            def poll():
+                with guard:
+                    return live()
+
+            def authorize(gate, valid):
+                with guard:
+                    _begin_mounted_write(engine, gate, agent_name, headers.get("agent_credential"),
+                                         headers.get("run_id"), authority_ids, self.evidence.clock, valid)
+
+            lease = None
+            if (seconds > 0 and mount is not None and bound_run is not None
+                    and release is None and bare in ("whoami", "get_context_pack", "get_passage")):
+                from kognita._actions import _local_read_lease
+                try:
+                    lease = _local_read_lease(engine, evaluation.request_id, lifecycle)
+                except OSError as exc:
+                    raise _BackendUnavailable("Kognos lease unavailable") from exc
+
+            def dispatch():
+                if mount is None:
+                    return self._invoke(rpc_method, params, rpc_id, headers, state)
+                state["proxied"] = True
+                try:
+                    with lease or nullcontext():
+                        return _BackendPayload(result=mount.call(
+                            env, bare, release, refs, read_stop=read_stop, authorize=authorize, client_id=client_id))
+                except Exception as exc:
+                    raise _BackendUnavailable("Kognos unavailable") from exc
+
             outcome, value = _bounded(
-                lambda: self._invoke(rpc_method, params, rpc_id, headers, state),
+                dispatch,
                 seconds=seconds, agent=agent_name,
                 run=headers.get('run_id'), delegation=envelope.delegation_id,
                 cancel=(lambda: cancel(rpc_id)) if callable(cancel) else None,
-                _authority=authority_ids, _check=live, _lifecycle=lifecycle)
+                _authority=authority_ids, _check=poll, _lifecycle=lifecycle)
             if bound_run is not None:
                 _refresh_run(sess, bound_run)
             state['_outcome'] = outcome
@@ -711,9 +845,22 @@ class McpProxy:
                 actor_id=agent_name, payload={'tool': env.tool, 'outcome': outcome,
                     'delegation_id': env.delegation_id,
                     'run_id': headers.get('run_id'), 'citation': 'S6C-IN-FLIGHT'})
-            if outcome == 'failed':
-                raise value
             if outcome != 'completed':
+                # Closing the one-shot gate atomically proves that
+                # no write began. Retire the spent binding, never unspend it.
+                if release is not None and release.cancel(rpc_id):
+                    from kognita.models import _ApprovalContinuation
+                    spent = sess.get(_ApprovalContinuation, evaluation.envelope_hash, populate_existing=True)
+                    if spent is not None and spent.consumed:
+                        self.evidence.emit(sess, correlation_id=evaluation.request_id,
+                            event_type=EventType.APPROVAL, actor_type=ActorType.SYSTEM,
+                            actor_id="governance-pdp", payload={"action": "WRITE_NOT_STARTED",
+                                "approval_id": spent.approval_id, "citation": "KOGNOS-REAUTHORIZE"})
+                        sess.delete(spent)
+                        sess.flush()
+                        state["retry"] = {"writeNotStarted": True, "decisionId": refs[0], "evidenceId": refs[1]}
+                if outcome == "failed":
+                    raise value
                 return _BackendPayload(error={'code': -32002, 'message': outcome})
             if bound_run is None and env.delegation_id:
                 from kognita.canonical import canonical_json
@@ -724,9 +871,22 @@ class McpProxy:
         from kognita.registry import get
         agent = get(session, agent_name) if agent_name else None
         permission = (agent.tool_allowlist or {}).get(envelope.tool, {}) if agent else {}
+        release = None
+        if mount is not None and bare in ("propose", "apply_proposal"):
+            from kognita._kognos import WriteRelease
+            if (permission.get("verb") != "draft" or permission.get("required_level") != 3
+                    or permission.get("reversible") or not permission.get("client_data")
+                    or not headers.get("run_id")):
+                identity_checks.append(Check(check="KOGNOS-WRITE", regime="INTERNAL",
+                    result=CheckResult.FAIL, citation="KOGNOS-WRITE"))
+            else:
+                from kognita.canonical import canonical_hash
+                identity_checks.append(Check(check="KOGNOS-WRITE", regime="INTERNAL",
+                    result=CheckResult.PASS, citation="KOGNOS-WRITE:" + canonical_hash(headers["run_id"])))
+                release = WriteRelease()
         # Synchronous transports without confirmed cancellation require rollback
         # for mutating operations. Read calls have no action to undo.
-        if (permission.get('verb', 'read') in ('draft', 'queue', 'send', 'execute')
+        if (release is None and permission.get('verb', 'read') in ('draft', 'queue', 'send', 'execute')
                 and (self.transport is _urllib_transport
                      or not callable(getattr(self.transport, '_cancel', None)))
                 and not (permission.get('reversible') is True and isinstance(permission.get('compensation'), str)
@@ -794,7 +954,7 @@ class McpProxy:
                 extra_checks=identity_checks,
             )
         except _BackendUnavailable:
-            return _rpc_error(rpc_id, code=-32002, message="backend unavailable", status=502)
+            return _rpc_error(rpc_id, code=-32002, message="backend unavailable", status=502, data=state.get("retry"))
         except _InvalidParams as exc:
             return _rpc_error(rpc_id, code=-32602, message=str(exc))
         except _EvidenceStoreUnavailable as exc:
@@ -815,10 +975,33 @@ class McpProxy:
         # Evaluation.allowed includes an ungranted HUMAN_APPROVAL, and a live
         # grant leaves the outcome as HUMAN_APPROVAL after the tool has run.
         released = evaluation.allowed and not result.approval_required
+        references = {}
+        if mount is not None and evaluation.decision_id:
+            from sqlmodel import select
+            from kognita.models import Approval, as_utc
+            try:
+                event_id = _latest_decision_event(session, evaluation.request_id)
+            except Exception as exc:
+                raise _EvidenceStoreUnavailable(rpc_id=rpc_id) from exc
+            if event_id:
+                references = {"decisionId": str(evaluation.decision_id), "evidenceId": str(event_id)}
+            if not released and evaluation.approval_required:
+                try:
+                    approval = session.exec(select(Approval).where(
+                        Approval.decision_id == evaluation.decision_id,
+                        Approval.envelope_hash == evaluation.envelope_hash,
+                    )).one_or_none()
+                    if approval is not None:
+                        references.update(approvalId=str(approval.id), expiresAt=as_utc(approval.expires_at).isoformat())
+                except Exception as exc:
+                    raise _EvidenceStoreUnavailable(rpc_id=rpc_id) from exc
         if not released:
-            return self._denied(rpc_id, evaluation)
+            if release and references and not state["proxied"] and any(
+                    c.check == "AGENT_CREDENTIAL" and c.result == CheckResult.FAIL for c in evaluation.checks):
+                references["credentialRejected"] = True
+            return self._denied(rpc_id, evaluation, references=references)
         if state.get('_outcome') in ('timeout', 'canceled', 'cancellation_requested', 'connection_aborted'):
-            return _rpc_error(rpc_id, code=-32002, message=state['_outcome'], status=502, evaluation=evaluation)
+            return _rpc_error(rpc_id, code=-32002, message=state['_outcome'], status=502, data=state.get('retry'), evaluation=evaluation)
         if rpc_method not in _IMPLEMENTED:
             return _rpc_error(
                 rpc_id,
@@ -827,6 +1010,19 @@ class McpProxy:
                 status=200,
                 evaluation=evaluation,
             )
+        if mount is not None:
+            if not references or not isinstance(result.data, _BackendPayload):
+                return self._unavailable(rpc_id)
+            if not isinstance(result.data.result, dict):
+                return self._unavailable(rpc_id)
+            result.data.result["_meta"] = {"governance": {
+                **references,
+                "citations": [c.citation for c in evaluation.basis()],
+                "outcome": evaluation.outcome.value,
+            }}
+            if release is not None:
+                result.data.result["_meta"]["governance"]["outcome"] = "ALLOW"
+                result.data.result["_meta"]["governance"]["decisionOutcome"] = evaluation.outcome.value
         return self._succeeded(rpc_id, result.data, evaluation)
 
     def _succeeded(self, rpc_id: Any, data: Any, evaluation: Evaluation) -> McpResponse:
@@ -916,7 +1112,10 @@ class McpProxy:
         tools: list[Any] = []
         several = len(self.servers) > 1
         for server in self.servers:
-            payload = self._rpc(server, "tools/list", {}, rpc_id, headers, state)
+            if server.mount is not None:
+                payload = _BackendPayload(result={"tools": server.mount.tools()})
+            else:
+                payload = self._rpc(server, "tools/list", {}, rpc_id, headers, state)
             if payload.error is not None:
                 raise _BackendUnavailable("backend tools/list failed")
             result = payload.result if isinstance(payload.result, dict) else {}

@@ -153,6 +153,10 @@ def _serialize_postgres_writes(session):
     session.execute(text("SELECT pg_advisory_xact_lock(7070002)"))
 
 
+_LAST_LINK = select(EvidenceEvent.sequence, EvidenceEvent.event_hash, EvidenceEvent.signature).order_by(
+    desc(EvidenceEvent.sequence)).limit(1)
+
+
 class EvidenceWriter:
     """Appends events to the chain for one database.
 
@@ -206,16 +210,25 @@ class EvidenceWriter:
         if self.redact_payload is not None:
             body = self.redact_payload(event_type, body)
 
-        _postgres = session.get_bind().dialect.name == "postgresql"
+        bind = session.get_bind()
+        _postgres = bind.dialect.name == "postgresql"
+        if bind.dialect.name == "sqlite" and bind.engine.url.database not in (None, "", ":memory:"):
+            # File-backed writers must reserve SQLite before reading the chain
+            # tip or taking the process lock. Fleet admission already owns this
+            # reservation. A zero-row UPDATE starts a write transaction without
+            # modifying evidence or running any row triggers.
+            session.connection().exec_driver_sql(
+                "UPDATE evidence_events SET sequence = sequence WHERE 0"
+            )
         # A process lock must not block a transaction that already owns the
         # database lock from appending another event before committing.
         with _nullcontext() if _postgres else self._lock:
             if _postgres:
                 # READ COMMITTED gives state reads a fresh snapshot after waiting.
                 _serialize_postgres_writes(session)
-            previous = session.exec(
-                select(EvidenceEvent).order_by(desc(EvidenceEvent.sequence)).limit(1)
-            ).first()
+            # Read the chain link without hydrating the whole previous payload.
+            session.flush()
+            previous = session.connection().execute(_LAST_LINK).first()
             sequence = (previous.sequence + 1) if previous else 1
             checkpoint = evidence_head(session) if self._incident_recording else None
             if checkpoint is not None:

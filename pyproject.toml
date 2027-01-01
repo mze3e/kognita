@@ -115,7 +115,7 @@ Issues = "https://github.com/mze3e/kognita/issues"
 Changelog = "https://github.com/mze3e/kognita/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/kognita"]
+packages = ["src/kognita", "src/kognita_kognos"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "examples/governed-agent" = "kognita/_templates/governed-agent"
@@ -123,6 +123,7 @@ packages = ["src/kognita"]
 [tool.hatch.build.targets.sdist]
 include = [
     "src/kognita/**",
+    "src/kognita_kognos/**",
     "tests/**",
     "examples/**",
     "README.md",
@@ -198,6 +199,7 @@ source_modules = [
     "kognita.memory",
     "kognita.intervention",
     "kognita.mcp",
+    "kognita._kognos",
     "kognita.origination",
     "kognita.outcomes",
     "kognita.migrations",
@@ -372,3 +374,10 @@ type = "forbidden"
 source_modules = ["kognita.retention", "kognita.models"]
 forbidden_modules = ["cryptography", "psycopg", "kognita.adapters", "kognita.ingest"]
 ignore_imports = ["kognita.signing -> cryptography"]
+
+
+[[tool.importlinter.contracts]]
+name = "Kognos belongs only in the optional mount adapter"
+type = "forbidden"
+source_modules = ["kognita"]
+forbidden_modules = ["kognos"]
