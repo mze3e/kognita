@@ -11,7 +11,7 @@ extra is installed. PDF is refused until headings can be read without torch.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from sqlmodel import Session
 
@@ -58,6 +58,7 @@ def ingest(
     kind: str = "DOCUMENT",
     classifier: Any = None,
     index: Any = None,
+    parser: Callable[..., Sequence[Passage]] | None = None,
 ) -> list[KnowledgeItem]:
     """Parse ``source`` and store one item per section.
 
@@ -82,15 +83,27 @@ def ingest(
             "a document reference is required; ingestion does not invent one"
         )
 
-    from kognita.ingest.docling_backend import convert_path
+    if parser is None:
+        from kognita.ingest.docling_backend import convert_path
+        root = convert_path(path)
+        text = source_text(path)
+        passages = chunk(root, document=reference, source=text)
+    else:
+        # Trusted deployment selection only. A failed conversion must never
+        # fall back to a different interpretation of the same document.
+        passages = list(parser(path, document=reference))
+        if not passages:
+            raise KognitaError("No passages to classify")
 
-    root = convert_path(path)
-    text = source_text(path)
-    passages = chunk(root, document=reference, source=text)
     chosen = classifier if classifier is not None else PatternClassifier()
     decided: list[tuple[Passage, Any, str]] = []
     by_path: dict[tuple[str, ...], Classification] = {}
     preamble_label: Classification | None = None
+    # HTML document furniture may occur after the final heading.
+    # Decide its floor before admitting even the first passage.
+    context = dict.fromkeys(text for p in passages for text in p.document_context if text.strip())
+    floor = max((classify_section(text, classifier=chosen)[0] for text in context),
+                default=None, key=classification_rank)
     for passage in passages:
         parent = None
         parent_section = ""
@@ -107,6 +120,8 @@ def ingest(
             preamble=None if is_preamble else preamble_label,
             classifier=chosen,
         )
+        if floor is not None and classification_rank(floor) > classification_rank(label):
+            label, rule = floor, f"Document header or footer classification floor {floor.value}"
         if not rule.strip():
             raise KognitaError(
                 "section classification produced no rule; ingestion indexes nothing"
