@@ -97,7 +97,7 @@ def emit(session, evidence, name, action, body, *, actor_id, at=None, system=Fal
     return event
 
 
-def events(session, name=None, *, as_of=None, _names=None, _through_sequence=None):
+def events(session, name=None, *, as_of=None, _names=None, _through_sequence=None, _verify_empty=False):
     """Read one verified batch; snapshots must never reuse a head-only cache."""
     query = select(EvidenceEvent).where(EvidenceEvent.event_type == EventType.ASSURANCE)
     if name is not None:
@@ -110,7 +110,7 @@ def events(session, name=None, *, as_of=None, _names=None, _through_sequence=Non
     if _through_sequence is not None:
         query = query.where(EvidenceEvent.sequence <= _through_sequence)
     rows = session.exec(query.order_by(EvidenceEvent.sequence).execution_options(populate_existing=True)).all()
-    if rows:
+    if rows or _verify_empty:
         from kognita.evidence import _verify_chain
         _verify_chain(session)
     return rows

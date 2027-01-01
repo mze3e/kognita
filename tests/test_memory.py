@@ -232,3 +232,31 @@ def test_damaged_standard_fails_closed(ready, evidence):
     session.flush()
     with pytest.raises(ValueError, match="MEMORY_STANDARD"):
         current_standard(session, "house-view", usecase_id="advice", now=NOW)
+
+
+def test_preview_pending_standard_matches_approved_deployment(ready, evidence):
+    from kognita.assurance.disclosures import configure_scope, Scope, Packet, OutputTest, record_packet
+    from kognita.memory import standard_candidate_digest
+    from kognita.registry import get
+    session = ready
+    scope = configure_scope(session, "advisor", Scope(eu="provider", outputs=("text",),
+        classification_ref="review", australia="outside"), evidence=evidence, actor_id="owner")
+    proposal = propose_standard(session, _standard(), evidence=evidence, correlation_id="new",
+        proposer_id="reviewer", agent_name="advisor", usecase_id="advice", now=NOW)
+    digest = standard_candidate_digest(session, proposal, actor_id="owner")
+    before = get(session, "advisor").deployment_hash
+    assert digest != before
+    with pytest.raises(ValueError):
+        standard_candidate_digest(session, proposal, actor_id="knowledge-lead")
+    approval = dict(evidence=evidence, approver_id="knowledge-lead", actor_type=ActorType.HUMAN, now=NOW)
+    # Memory reports one opaque code, so no packet detail reaches the approver.
+    with pytest.raises(ValueError, match="^MEMORY_INVALID$"):
+        with session.begin_nested():
+            approve_standard(session, proposal, correlation_id="early", **approval)
+    assert get(session, "advisor").deployment_hash == before
+    test = OutputTest(exception_ref="exception", safety_ref="verified", assessed_at=NOW, valid_until=LATER)
+    record_packet(session, "advisor", Packet(scope_event=scope, candidate_digest=digest,
+        tests={"text": test}), evidence=evidence, actor_id="owner")
+    approve_standard(session, proposal, evidence=evidence, correlation_id="approved",
+        approver_id="knowledge-lead", actor_type=ActorType.HUMAN, now=NOW)
+    assert get(session, "advisor").deployment_hash == digest
