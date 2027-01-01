@@ -203,7 +203,9 @@ class _AttributePack:
     still classifies free-text arguments and can only raise this value.
     """
 
-    def __init__(self, inner: Any, classification: str | None) -> None:
+    def __init__(self, inner: Any, classification: str | None, *,
+                 signed: dict[str, Any] | None = None) -> None:
+        self._signed = dict(signed or {})
         self._inner = inner
         self._classification = classification
         self.name = getattr(inner, "name", "mcp")
@@ -214,6 +216,11 @@ class _AttributePack:
 
     def resolve_attributes(self, envelope: Envelope, subjects: dict[str, Any]) -> dict[str, Any]:
         attrs = dict(self._inner.resolve_attributes(envelope, subjects) or {})
+        # Both fields belong to the proxy and participate in the envelope hash.
+        for key in ("_signed_relationship", "_signed_tool_run"):
+            attrs.pop(key, None)
+            if key in self._signed:
+                attrs[key] = dict(self._signed[key])
         if self._classification:
             # The header is a floor: it may raise the pack's label, never lower it.
             packed = attrs.get("classification")
@@ -728,6 +735,7 @@ class McpProxy:
                      "_require_client_run": True},
         )
 
+        signed: dict[str, Any] = {}
         mount = None
         authenticated_backend = False
         if rpc_method == "tools/call":
@@ -925,6 +933,11 @@ class McpProxy:
         release = None
         if mount is not None and bare in ("propose", "apply_proposal"):
             from kognita._kognos import WriteRelease
+            # At this point mount.admits has verified the signed relationship.
+            # Record fingerprints even if policy denies before a checkpoint.
+            if not admitted and all(c.result == CheckResult.PASS for c in identity_checks):
+                from kognita.memory import _relationship_fingerprints
+                signed["_signed_relationship"] = _relationship_fingerprints(envelope.arguments["payload"])
             if (permission.get("verb") != "draft" or permission.get("required_level") != 3
                     or permission.get("reversible") or not permission.get("client_data")
                     or not headers.get("run_id")):
@@ -996,7 +1009,7 @@ class McpProxy:
                 envelope,
                 registry=registry,
                 evidence=self.evidence,  # type: ignore[arg-type]
-                pack=_AttributePack(self.pack, typed),
+                pack=_AttributePack(self.pack, typed, signed=signed),
                 purposes=self.purposes,
                 as_of=now,
                 now=now,

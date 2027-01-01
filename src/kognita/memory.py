@@ -82,6 +82,12 @@ def _norm(value: str) -> str:
     return "".join(ch for ch in folded if not ch.isspace() and unicodedata.category(ch) != "Cf")
 
 
+def _bare(value: str) -> str:
+    """Letters and digits only, so quoting, punctuation and accents do not hide a copy."""
+    folded = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", value).casefold())
+    return "".join(ch for ch in folded if unicodedata.category(ch)[0] in "LN")
+
+
 def _same_person(left: str, right: str) -> bool:
     return _norm(left) == _norm(right)
 
@@ -252,14 +258,14 @@ def _mounted_client_pairs(session: Session):
         if args.get("kind") != "relationship" or not isinstance(payload, dict) or not {
                 "signature", "client_id", "title", "text", "expires_at"} <= payload.keys():
             continue
-        for field in ("text", "title"):
-            if not isinstance(payload["client_id"], str) or not isinstance(payload[field], str):
-                raise ValueError("MEMORY_STANDARD")
-            yield payload["client_id"], payload[field]
+        if any(not isinstance(payload[field], str) for field in ("client_id", "text", "title")):
+            raise ValueError("MEMORY_STANDARD")
+        yield payload["client_id"], payload["text"], payload["title"]
 
 
 def _client_pairs(session: Session) -> list[tuple[str, str]]:
-    pairs: list[tuple[str, str]] = list(_mounted_client_pairs(session))
+    """Each known client id with the text of one record about that client."""
+    pairs: list[tuple[str, str]] = []
     for row in session.exec(select(Interaction)).all():
         if isinstance(row.client_id, str) and row.client_id.strip():
             pairs.append((row.client_id.strip(), ""))
@@ -289,30 +295,112 @@ def _client_pairs(session: Session) -> list[tuple[str, str]]:
     return pairs
 
 
-def _contains_client(text: str, ids: set[str], contents: set[str]) -> bool:
-    folded = _norm(text)
-    for client_id in ids:
-        token = _norm(client_id)
-        if token and (folded == token or (len(token) >= 3 and token in folded)):
-            return True
-    for content in contents:
-        token = _norm(content)
-        if not token:
-            continue
-        if folded == token or (len(token) >= 12 and token in folded):
+#: A shorter text says too little to be recognized inside another one.
+_CONTAINED_TEXT = 12
+_CONTAINED_ID = 3
+
+
+def _copies_text(field: str, text: str, *, content: bool) -> bool:
+    """Whether ``field`` repeats client ``text``.
+
+    A short text counts only as the whole of a standard's content. A word
+    such as "Meeting" is also a normal standard id or evidence reference.
+    """
+    for fold in (_norm, _bare):
+        folded, token = fold(field), fold(text)
+        if token and (content and folded == token or len(token) >= _CONTAINED_TEXT and token in folded):
             return True
     return False
 
 
+def _names_client(field: str, client_id: str) -> bool:
+    for fold in (_norm, _bare):
+        folded, token = fold(field), fold(client_id)
+        if token and (folded == token or len(token) >= _CONTAINED_ID and token in folded):
+            return True
+    return False
+
+
+def _fingerprint(kind: str, folded: str) -> str:
+    from hashlib import sha256
+    return sha256(f"signed-relationship-v2\0{kind}\0{folded}".encode()).hexdigest()
+
+
+def _relationship_fingerprints(payload) -> dict:
+    """Digest and length of each field, never the text.
+
+    The length lets a later check hash passages of the same size, so a copy
+    is found inside a longer text. No part of a field gets a digest of its
+    own: digests of short phrases could be guessed one after another.
+    """
+    return {kind: [len(folded), _fingerprint(kind, folded)]
+            for kind, field in (("title", "title"), ("text", "text"), ("client", "client_id"))
+            if (folded := _bare(payload[field]) or _norm(payload[field]))}
+
+
+class _Passages:
+    """Digests of every passage of one length in a standard's fields. Each is computed once."""
+
+    def __init__(self, content: str, others=()) -> None:
+        self._content = _bare(content) or _norm(content)
+        self._others = [_bare(value) or _norm(value) for value in others]
+        self._known: dict[tuple[str, int], frozenset[str]] = {}
+
+    def holds(self, kind: str, size: int, digest: str) -> bool:
+        if (kind, size) not in self._known:
+            self._known[kind, size] = frozenset(
+                _fingerprint(kind, passage) for passage in self._of(kind, size))
+        return digest in self._known[kind, size]
+
+    def _of(self, kind: str, size: int):
+        if len(self._content) == size:
+            yield self._content
+        if kind == "title":
+            return
+        if kind == "client":
+            yield from (field for field in self._others if len(field) == size)
+        if size >= (_CONTAINED_ID if kind == "client" else _CONTAINED_TEXT):
+            for field in (self._content, *self._others):
+                yield from (field[at:at + size] for at in range(len(field) - size + 1))
+
+
+def _signed_relationships(session: Session):
+    """Fingerprints from verified submissions, including those policy refused at once."""
+    attributes = EvidenceEvent.payload["attributes"]
+    for record in session.exec(select(attributes).where(
+            EvidenceEvent.event_type == EventType.POLICY_DECISION,
+            attributes["_signed_relationship"].as_string().is_not(None))):
+        if not isinstance(record, dict) or "_signed_relationship" not in record:
+            continue
+        fingerprints = record["_signed_relationship"]
+        if (not isinstance(fingerprints, dict) or not {"text", "client"} <= fingerprints.keys()
+                or not fingerprints.keys() <= {"title", "text", "client"}):
+            raise ValueError("MEMORY_STANDARD")
+        for kind, value in fingerprints.items():
+            if (not isinstance(value, list) or len(value) != 2 or type(value[0]) is not int or value[0] < 1
+                    or not isinstance(value[1], str) or not re.fullmatch(r"[0-9a-f]{64}", value[1])):
+                raise ValueError("MEMORY_STANDARD")
+            yield kind, value[0], value[1]
+
+
+def _holds_client(session: Session, content: str, others=()) -> bool:
+    """Whether ``content``, or an identifier in ``others``, repeats a known client record."""
+    records = [(client_id, text, "") for client_id, text in _client_pairs(session)]
+    records += _mounted_client_pairs(session)
+    for client_id, text, title in records:
+        if (any(_names_client(field, client_id) for field in (content, *others))
+                or _copies_text(content, text, content=True)
+                or any(_copies_text(field, text, content=False) for field in others)
+                or title and (_bare(title) or _norm(title)) == (_bare(content) or _norm(content))):
+            return True
+    passages = _Passages(content, others)
+    # Read every record: a damaged one must stop the check even after a match.
+    return any([passages.holds(*fingerprint) for fingerprint in _signed_relationships(session)])
+
+
 def _reject_client_standard(session: Session, standard: Standard) -> None:
-    ids: set[str] = set()
-    contents: set[str] = set()
-    for client_id, content in _client_pairs(session):
-        ids.add(client_id)
-        if content:
-            contents.add(content)
-    fields = [standard.standard_id, standard.version, standard.content, standard.usecase_id, *standard.evidence_refs]
-    if any(_contains_client(field, ids, contents) for field in fields):
+    if _holds_client(session, standard.content, (
+            standard.standard_id, standard.version, standard.usecase_id, *standard.evidence_refs)):
         raise ValueError("MEMORY_CLIENT_CONTENT")
 
 
@@ -484,13 +572,8 @@ def _standard_candidate(session, agent_name, usecase_id, standard_id, standard_v
                     "usecase_id": usecase,
                 })
     behavior = canonical_json(items)
-    ids: set[str] = set()
-    contents: set[str] = set()
-    for client_id, content in _client_pairs(session):
-        ids.add(client_id)
-        if content:
-            contents.add(content)
-    if _contains_client(behavior, ids, contents):
+    # Dates are Kognita's own. Their digits must not read as a client id.
+    if _holds_client(session, "", [item[key] for item in items for key in ("standard_id", "version", "usecase_id")]):
         raise ValueError("MEMORY_CLIENT_CONTENT")
     if not any(item["standard_id"] == standard_id and item["version"] == standard_version and item["usecase_id"] == usecase_id for item in items):
         raise ValueError("MEMORY_VERSION")
