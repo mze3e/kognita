@@ -1,7 +1,7 @@
 name: Scoped search and import
 on:
   pull_request:
-    branches: [main, codex/4a-kognos-proxy, codex/4b-scoped-ranking]
+    branches: [main, codex/4a-kognos-proxy, codex/4b-scoped-ranking, codex/search-snapshot]
 permissions:
   contents: read
 jobs:
@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kognos
-          ref: 917a745f67bf29a617c8093d4043377fafcdbdac
+          ref: 9dab8684e5dce83074dc59fc6909c22956baeb1e
           path: kognos
       - uses: astral-sh/setup-uv@v6
       - working-directory: kognita
@@ -23,5 +23,5 @@ jobs:
           uv sync --frozen --python 3.12 --extra dev --extra signing --extra docling
           uv pip install --no-deps ../kognos
           .venv/bin/python -c 'import docling, kognos.ranking'
-          .venv/bin/python -m pytest -q tests/test_search_snapshot.py tests/test_scoped_ranking.py tests/test_ingest.py tests/test_broker_r3.py tests/test_run_binding_broker.py tests/test_resumed_release_controls.py
+          .venv/bin/python -m pytest -q tests/test_consumer_cutover.py tests/test_search_snapshot.py tests/test_scoped_ranking.py tests/test_ingest.py tests/test_broker_r3.py tests/test_run_binding_broker.py tests/test_resumed_release_controls.py
           .venv/bin/import-linter lint
