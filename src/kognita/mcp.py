@@ -111,6 +111,7 @@ class BackendServer:
     name: str
     url: str
     mount: Any = None
+    credential_env: str | None = None
 
 
 @dataclass(frozen=True)
@@ -281,6 +282,14 @@ def _actor_from_config(value: Any) -> ClientConfiguration:
     )
 
 
+def _distinct_backend_credentials(servers):
+    import os
+    tokens = [os.environ.get(server.credential_env) for server in servers
+              if server.credential_env is not None]
+    if len(tokens) != len(set(tokens)):
+        raise ConfigError("Each authenticated backend requires a distinct credential")
+
+
 def _servers_from_config(value: Any, *, mount_factory=None) -> tuple[BackendServer, ...]:
     if not isinstance(value, list) or not value:
         raise ConfigError("servers must name one or more backend servers")
@@ -305,7 +314,21 @@ def _servers_from_config(value: Any, *, mount_factory=None) -> tuple[BackendServ
         if not isinstance(url, str) or "://" not in url:
             raise ConfigError(f"backend server {name!r} needs a url")
         seen.add(name)
-        servers.append(BackendServer(name=name, url=url))
+        key = item.get("credential_env")
+        if "credential_env" in item:
+            from urllib.parse import urlsplit
+            import os
+            import re
+            parsed = urlsplit(url)
+            if (not isinstance(key, str) or not re.fullmatch(r"KOGNITA_MCP_[A-Z0-9_]+", key)
+                    or not re.fullmatch("[a-f0-9]{64}", os.environ.get(key, ""))
+                    or not parsed.hostname or parsed.username is not None or parsed.password is not None
+                    or parsed.path != "/mcp" or parsed.query or parsed.fragment
+                    or not (parsed.scheme == "https" or (parsed.scheme == "http"
+                            and parsed.hostname in {"127.0.0.1", "::1"}))):
+                raise ConfigError("Invalid authenticated MCP backend configuration")
+        servers.append(BackendServer(name=name, url=url, credential_env=key))
+    _distinct_backend_credentials(servers)
     return tuple(servers)
 
 
@@ -492,8 +515,14 @@ class McpProxy:
             raise ConfigError("servers must name one or more backend servers")
         if engine.dialect.name != "sqlite" and any(getattr(s.mount, "writes", None) for s in servers):
             raise ConfigError("Mounted Kognos writes require SQLite evidence")
+        for server in servers:
+            if server.credential_env is not None:
+                if server.mount is not None:
+                    raise ConfigError("An authenticated backend cannot also be a mount")
+                _servers_from_config([dict(name=server.name, url=server.url, credential_env=server.credential_env)])
         self.engine = engine
         self.evidence = _FailClosedEvidence(evidence)
+        _distinct_backend_credentials(servers)
         self.servers = tuple(servers)
         self._by_name = {server.name: server for server in self.servers}
         self.client = client
@@ -700,6 +729,7 @@ class McpProxy:
         )
 
         mount = None
+        authenticated_backend = False
         if rpc_method == "tools/call":
             try:
                 server, bare = self._route(envelope_tool)
@@ -707,6 +737,12 @@ class McpProxy:
                 pass  # Preserve the existing governed invalid-route response.
             else:
                 mount = server.mount
+                authenticated_backend = server.credential_env is not None
+                if authenticated_backend and (admitted or not agent_name or not envelope.delegation_id
+                        or not headers.get("run_id") or headers.get("x-kognita-governance") != "required"
+                        or headers.get("principal") != principal or headers.get("purpose") != purpose):
+                    identity_checks.append(Check(check="MCP-IDENTITY", regime="INTERNAL",
+                        result=CheckResult.FAIL, citation="MCP-IDENTITY"))
                 if mount is not None and (admitted or not mount.admits(envelope, bare)):
                     identity_checks.append(Check(check="KOGNOS-SCOPE", regime="INTERNAL",
                         result=CheckResult.FAIL, citation="KOGNOS-SCOPE"))
@@ -819,6 +855,12 @@ class McpProxy:
                     lease = _local_read_lease(engine, evaluation.request_id, lifecycle)
                 except OSError as exc:
                     raise _BackendUnavailable("Kognos lease unavailable") from exc
+
+            if authenticated_backend:
+                if not bound_run or not evaluation.decision_id:
+                    raise _BackendUnavailable("Missing delegated MCP binding")
+                state["identity"] = dict(agentId=agent_name, principalId=principal, purpose=purpose,
+                    runId=bound_run.id, delegationId=envelope.delegation_id, decisionId=str(evaluation.decision_id))
 
             def dispatch():
                 if mount is None:
@@ -976,7 +1018,7 @@ class McpProxy:
         # grant leaves the outcome as HUMAN_APPROVAL after the tool has run.
         released = evaluation.allowed and not result.approval_required
         references = {}
-        if mount is not None and evaluation.decision_id:
+        if (mount is not None or authenticated_backend) and evaluation.decision_id:
             from sqlmodel import select
             from kognita.models import Approval, as_utc
             try:
@@ -1010,7 +1052,7 @@ class McpProxy:
                 status=200,
                 evaluation=evaluation,
             )
-        if mount is not None:
+        if mount is not None or authenticated_backend:
             if not references or not isinstance(result.data, _BackendPayload):
                 return self._unavailable(rpc_id)
             if not isinstance(result.data.result, dict):
@@ -1020,7 +1062,7 @@ class McpProxy:
                 "citations": [c.citation for c in evaluation.basis()],
                 "outcome": evaluation.outcome.value,
             }}
-            if release is not None:
+            if release is not None or authenticated_backend:
                 result.data.result["_meta"]["governance"]["outcome"] = "ALLOW"
                 result.data.result["_meta"]["governance"]["decisionOutcome"] = evaluation.outcome.value
         return self._succeeded(rpc_id, result.data, evaluation)
@@ -1140,10 +1182,21 @@ class McpProxy:
         headers: Mapping[str, str],
         state: dict[str, Any],
     ) -> _BackendPayload:
+        forward = {"content-type": "application/json", "accept": "application/json"}
+        if server.credential_env is not None:
+            import os
+            import re
+            token = os.environ.get(server.credential_env, "")
+            if any(other is not server and other.credential_env and
+                   os.environ.get(other.credential_env) == token for other in self.servers):
+                raise _BackendUnavailable("Shared MCP authentication")
+            if method != "tools/call" or not state.get("identity") or not re.fullmatch("[a-f0-9]{64}", token):
+                raise _BackendUnavailable("Missing MCP authentication")
+            params = {**params, "_meta": {"kognita": state["identity"]}}
+            forward["authorization"] = "Bearer " + token
         body = json.dumps(
             {"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": dict(params)}
         ).encode("utf-8")
-        forward = {"content-type": "application/json", "accept": "application/json"}
         state["proxied"] = True
         try:
             _status, _response_headers, raw = state.get("_transport", self.transport)("POST", server.url, forward, body)
@@ -1157,6 +1210,10 @@ class McpProxy:
             raise _BackendUnavailable("backend response is not JSON") from exc
         if not isinstance(parsed, dict):
             raise _BackendUnavailable("backend response is not JSON")
+        if server.credential_env is not None and (
+                _status != 200 or parsed.get("jsonrpc") != "2.0" or parsed.get("id") != rpc_id
+                or "error" in parsed or not isinstance(parsed.get("result"), dict)):
+            raise _BackendUnavailable("Invalid authenticated MCP reply")
         if parsed.get("error"):
             return _BackendPayload(error=parsed["error"])
         return _BackendPayload(result=parsed.get("result"))
