@@ -1,6 +1,7 @@
 """Real authority integrations, outside the legacy authority fixture allowlist."""
 from threading import Event, Thread
 
+import pytest
 from sqlmodel import Session, select
 
 from conftest import NOW
@@ -64,7 +65,25 @@ def _delivered(session, memory, action, owner):
     assert sorted(s.attributes['kognita._recipient'] for s in spans) == sorted(recipients)
 
 
-def test_containment_cancels_running_proxy_and_delivers_alert(session, engine, evidence, monkeypatch, capsys):
+@pytest.fixture
+def file_store(tmp_path):
+    """Two threads cannot share an in-memory store: one connection serves both, so each can end the other's transaction."""
+    from kognita.db import create_all, make_engine
+    from kognita.evidence import EvidenceWriter
+    from kognita.providers import _register as register_provider
+    from test_providers import _details
+    engine = make_engine(tmp_path / "store.db")
+    create_all(engine)
+    with Session(engine) as session:
+        for provider in ("api.openai.com", "127.0.0.1"):
+            register_provider(session, provider, _details())
+        session.commit()
+        yield session, engine, EvidenceWriter(engine, clock=lambda: NOW)
+    engine.dispose()
+
+
+def test_containment_cancels_running_proxy_and_delivers_alert(file_store, monkeypatch, capsys):
+    session, engine, evidence = file_store
     from test_usecases import _open, _activate, _spec
     _open(session, evidence)
     _activate(session, evidence, _spec(usecase_id='COLLABORATION', knowledge_lead='Jane Smith'))

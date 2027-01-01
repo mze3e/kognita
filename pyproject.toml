@@ -157,6 +157,7 @@ source_modules = [
     "kognita._limits",
     "kognita._isolation",
     "kognita._delivery",
+    "kognita._operator",
     "kognita._fleet",
     "kognita._sandbox",
     "kognita.approvals",

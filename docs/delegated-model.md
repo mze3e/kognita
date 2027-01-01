@@ -15,7 +15,12 @@ delivery. The unmodified provider response alone is insufficient.
 
 The paired HTTP test exercises the real Kontexa client and Kognita
 gateway with a fixture provider. It starts from a previously opened run.
-Run creation and the human decision API are separate work.
+For a new delegation, first open the run as described below. For a recorded
+`HUMAN_APPROVAL` hold, suspend the call and use the [operator workflow](model-approvals.md)
+at `POST /v1/model-approvals`. The operator reads the checkpoint and grants
+or rejects the request. A grant does not call the provider. Resume with the
+original request, workload identity and run. Reconcile uncertain delivery
+before retrying. Ordinary denials cannot be resumed as holds.
 
 The HTTP listener requires the governance header for delegated calls by
 default, including before the first run exists. POST an empty JSON object

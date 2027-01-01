@@ -659,9 +659,10 @@ class McpProxy:
         raw_headers: Mapping[str, str],
         body: bytes,
     ) -> McpResponse:
-        del path
         if method.upper() != "POST":
             return _rpc_error(None, code=-32600, message="the MCP proxy only accepts POST", status=405)
+        if path == "/v1/tool-approvals":
+            return self._tool_approval(session, _headers(raw_headers), body)
         try:
             message = json.loads(body.decode("utf-8")) if body else None
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -1002,6 +1003,8 @@ class McpProxy:
                 bound_run = None
             else:
                 _refresh_run(session, bound_run)
+        if authenticated_backend and bound_run is not None:
+            signed["_signed_tool_run"] = {"run": bound_run.id, "backend": self._hold_binding(server)}
         now = self.evidence.clock()
         try:
             result = run_governed(
@@ -1134,6 +1137,43 @@ class McpProxy:
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "kognita", "version": _package_version()},
         }
+
+    def _hold_binding(self, server: BackendServer) -> str:
+        """The tool host and host-owned identity rules that an approval was given for."""
+        from kognita.canonical import canonical_hash
+        return canonical_hash({"name": server.name, "url": server.url, "purposes": list(self.purposes or ()),
+            "client": {key: sorted(value) if isinstance(value, frozenset) else value
+                       for key, value in vars(self.client).items()}})
+
+    def _tool_approval(self, session: Session, headers: Mapping[str, str], body: bytes) -> McpResponse:
+        from kognita._operator import _decide_hold
+
+        def held(payload, run):
+            binding = (payload.get("attributes") or {}).get("_signed_tool_run")
+            if payload.get("kind") != "tool" or not isinstance(binding, dict) or binding.get("run") != run.id:
+                return False
+            try:
+                server, _ = self._route(payload["envelope"]["tool"])
+            except _InvalidParams:
+                return False
+            return binding.get("backend") == self._hold_binding(server)
+        try:
+            request = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            request = None
+        try:
+            if session.get_bind().dialect.name == "sqlite":
+                # Queue racing decisions instead of upgrading competing reads.
+                session.connection().exec_driver_sql("UPDATE evidence_events SET sequence = sequence WHERE 0")
+            with session.begin_nested():
+                answer = _decide_hold(session, headers, request, domain="kognita.tool-approval", held=held,
+                                      summary=lambda envelope: {"tool": envelope.get("tool")},
+                                      evidence=self.evidence)
+        except Exception as exc:
+            raise _EvidenceStoreUnavailable("evidence store unavailable") from exc
+        return McpResponse(status=403 if answer is None else 200,
+                           body=json.dumps(answer or {"error": "approval unavailable"}).encode(),
+                           headers={"content-type": "application/json"})
 
     def _route(self, tool_name: str) -> tuple[BackendServer, str]:
         if "/" in tool_name:
