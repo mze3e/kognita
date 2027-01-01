@@ -1,0 +1,9 @@
+id: clinician-approval
+regime: INVENTED_CARE
+rule_type: REQUIRES_FLAG
+citation: "Invented rule: no clinical recommendation reaches a patient without a clinician's approval."
+effective_from: "2020-01-01T00:00:00+00:00"
+rule:
+  flags:
+    - clinician_approved
+  on_violation: fail
