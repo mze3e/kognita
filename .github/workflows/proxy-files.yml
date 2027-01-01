@@ -1,0 +1,39 @@
+name: Proxy files
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  files:
+    name: Private file backend
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: kognita
+      - uses: actions/checkout@v4
+        with:
+          repository: mze3e/kognos
+          ref: 109e5d28a76c5725f58359ad191bd9dc621791be
+          path: kognos
+      - uses: actions/checkout@v4
+        with:
+          repository: mze3e/kontexa
+          ref: 508a7680c197bab222de10e84dccdfe18e29f041
+          path: kontexa
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v6
+      - working-directory: kognita
+        run: |
+          uv python install 3.12
+          uv sync --frozen --python 3.12 --extra dev --extra signing --extra vec
+          uv build
+          uv pip install --no-deps ../kognos
+          uv pip install --reinstall --no-deps dist/*.whl
+          .venv/bin/python -c "import kognita_kognos as a; assert 'site-packages' in a.__file__"
+          .venv/bin/python -c "import kognos, kognita_kognos"
+          .venv/bin/python -m pytest -q tests/test_proxy_files.py
+          .venv/bin/import-linter lint

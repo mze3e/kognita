@@ -904,6 +904,15 @@ class McpProxy:
                 if outcome == "failed":
                     raise value
                 return _BackendPayload(error={'code': -32002, 'message': outcome})
+            if authenticated_backend and isinstance(value.result, dict):
+                from kognita._delivery import _delivery_checks
+                withheld = _delivery_checks(value.result, self.classifier,
+                    client_data=permission.get('client_data') is True,
+                    run_ceiling=bound_run.classification_ceiling)
+                if withheld:
+                    # Drop the reply here so review, evidence and errors never see it.
+                    state['_withheld'] = withheld
+                    return _BackendPayload(result={})
             if bound_run is None and env.delegation_id:
                 from kognita.canonical import canonical_json
                 state["_sensitive_response"] = self.classifier.classify(canonical_json(value)) in (
@@ -1013,6 +1022,9 @@ class McpProxy:
             evaluation = _response_outcome(session, evaluation, [Check(
                 check="S5-RUN-REQUIRED", citation="S5-RUN-REQUIRED",
                 regime="INTERNAL", result=CheckResult.FAIL)], self.evidence)
+        if state.get("_withheld"):
+            from kognita.tools import _response_outcome
+            evaluation = _response_outcome(session, evaluation, state["_withheld"], self.evidence)
         # Release is run_governed's decision, not "outcome is ALLOW".
         # Evaluation.allowed includes an ungranted HUMAN_APPROVAL, and a live
         # grant leaves the outcome as HUMAN_APPROVAL after the tool has run.
