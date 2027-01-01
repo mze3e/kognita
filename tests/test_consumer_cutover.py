@@ -95,3 +95,19 @@ def test_custom_reference_index_is_used_only_for_existing_results(session, tmp_p
             SearchSample("SG", ("agenda",), min_score=0, reference_index=LexicalOnly())])
     assert not different.exists()
     assert retrieve(session, "agenda", zone="SG", embedder=reader)
+
+
+def test_scaffold_build_existing_generation_keeps_original(tmp_path):
+    root = tmp_path / "example"
+    subprocess.run([sys.executable, "-m", "kognita.cli", "scaffold", "--template",
+                    "governed-agent", "--dest", str(root)], check=True)
+    build = [sys.executable, "search.py", "build", "study.sqlite"]
+    subprocess.run(build, cwd=root, check=True)
+    generation = root / "study.sqlite"
+    original = generation.read_bytes()
+
+    repeat = subprocess.run(build, cwd=root, text=True, capture_output=True)
+    assert repeat.returncode == 2
+    assert "study.sqlite already exists. Choose a new generation path." in repeat.stderr
+    assert "Traceback" not in repeat.stderr
+    assert generation.read_bytes() == original
