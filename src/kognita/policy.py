@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shutil
+import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -2011,17 +2014,73 @@ def merge_changes(left: PolicyChange, right: PolicyChange) -> PolicyChange:
     return PolicyChange(added=added, modified=modified, removed=removed, source="merge")
 
 
+class PolicyFiles:
+    """The files one change wrote or removed, so exactly those can be put back.
+
+    Each file is replaced whole. ``undo`` touches a path only while it still
+    holds what this change left there, so another person's edit is kept.
+    """
+
+    def __init__(self) -> None:
+        self._done: list[tuple[Path, bytes | None, bytes | None]] = []
+
+    @staticmethod
+    def _read(path: Path) -> bytes | None:
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return None
+
+    @staticmethod
+    def _replace(path: Path, data: bytes) -> None:
+        path = path.resolve()  # keep a link, and change what it points to
+        temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            temporary.write_bytes(data)
+            if path.exists():
+                shutil.copymode(path, temporary)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def write(self, path: Path, text: str) -> None:
+        data = text.encode("utf-8")
+        self._done.append((path, self._read(path), data))
+        self._replace(path, data)
+
+    def remove(self, path: Path) -> None:
+        self._done.append((path, self._read(path), None))
+        path.unlink()
+
+    def undo(self) -> None:
+        for path, before, written in reversed(self._done):
+            if self._read(path) != written:
+                continue
+            if before is not None:
+                self._replace(path, before)
+            elif written is not None:
+                path.unlink()
+        for folder in {path.parent for path, _, _ in self._done if path.parent.name == "archive"}:
+            try:
+                folder.rmdir()
+            except OSError:
+                pass  # it holds earlier changes, or someone else's file
+        self._done.clear()
+
+
 def apply_change(
     current: PolicySet,
     change: PolicyChange,
     *,
     directory: Path | None = None,
     when: datetime | None = None,
+    journal: PolicyFiles | None = None,
 ) -> PolicySet:
     """Merge ``change`` into ``current``.
 
     With ``directory``, the merged rules are written back into that policy
     directory and the change is copied under ``archive/`` with ``when``'s date.
+    ``journal`` records those writes, so the caller can undo them.
     """
     findings = referential_findings(current, change)
     if findings:
@@ -2049,12 +2108,15 @@ def apply_change(
     )
     if directory is not None:
         moment = when or utcnow()
-        _write_policy_files(directory, current, merged)
-        archive_change(change, directory / "archive", when=moment)
+        files = journal if journal is not None else PolicyFiles()
+        _write_policy_files(directory, current, merged, files)
+        archive_change(change, directory / "archive", when=moment, journal=files)
     return merged
 
 
-def archive_change(change: PolicyChange, directory: Path, *, when: datetime) -> Path:
+def archive_change(
+    change: PolicyChange, directory: Path, *, when: datetime, journal: PolicyFiles | None = None
+) -> Path:
     """Copy a change into ``directory`` under a name that starts with the date."""
     directory.mkdir(parents=True, exist_ok=True)
     if when.tzinfo is None:
@@ -2070,11 +2132,13 @@ def archive_change(change: PolicyChange, directory: Path, *, when: datetime) -> 
     while dest.exists():
         dest = directory / f"{stamp}-{stem}-{counter}{suffix}"
         counter += 1
-    dest.write_text(change.text or render_change(change), encoding="utf-8")
+    (journal if journal is not None else PolicyFiles()).write(dest, change.text or render_change(change))
     return dest
 
 
-def _write_policy_files(directory: Path, before: PolicySet, after: PolicySet) -> None:
+def _write_policy_files(
+    directory: Path, before: PolicySet, after: PolicySet, files: PolicyFiles
+) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     before_ids = before.by_id()
     after_ids = after.by_id()
@@ -2089,13 +2153,13 @@ def _write_policy_files(directory: Path, before: PolicySet, after: PolicySet) ->
             if path is not None and path.is_file():
                 data = parse_yaml(_read_text(path))
                 if isinstance(data, dict) and ({"freshness", "evaluation"} & set(data)):
-                    _write_rules(path, [])
+                    _write_rules(path, [], files)
                 else:
-                    path.unlink()
+                    files.remove(path)
             continue
         if path is None:
             continue
-        _write_rules(path, kept)
+        _write_rules(path, kept, files)
         written.add(source)
     for rule in after.rules:
         if rule.id in before_ids:
@@ -2105,10 +2169,10 @@ def _write_policy_files(directory: Path, before: PolicySet, after: PolicySet) ->
             raise PolicyLanguageError(
                 [Finding("type", f"refusing to overwrite {path}", rule.id)]
             )
-        _write_rules(path, [rule])
+        _write_rules(path, [rule], files)
 
 
-def _write_rules(path: Path, rules: list[RuleDocument]) -> None:
+def _write_rules(path: Path, rules: list[RuleDocument], files: PolicyFiles) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     existing = parse_yaml(_read_text(path)) if path.is_file() else None
     sidecar = {}
@@ -2123,7 +2187,7 @@ def _write_rules(path: Path, rules: list[RuleDocument]) -> None:
         text = emit_yaml(rule_to_data(rules[0])) + "\n"
     else:
         text = emit_yaml([rule_to_data(rule) for rule in rules]) + "\n"
-    path.write_text(text, encoding="utf-8")
+    files.write(path, text)
 
 
 # ── Explain and scenarios ────────────────────────────────────────────────────

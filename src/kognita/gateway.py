@@ -51,6 +51,7 @@ every mode refuses.
 from __future__ import annotations
 
 import json
+import logging
 import base64 as _base64
 from weakref import WeakValueDictionary as _WeakValueDictionary
 import re
@@ -76,7 +77,7 @@ from kognita.db import session_scope
 from kognita.egress import EgressGuard
 from kognita.envelope import Check, Envelope, Evaluation, envelope_hash
 from kognita.evidence import EvidenceWriter
-from kognita.exceptions import KognitaError
+from kognita.exceptions import KognitaError, evidence_failure
 from kognita.governance import (
     classifier_derived_envelope,
     decide,
@@ -123,6 +124,9 @@ _FORWARDED_HEADERS = frozenset({"content-type", "accept"})
 # provider credential of its own is a finding (ROADMAP item 15), never a
 # header the gateway relays on its behalf.
 _CALLER_PROVIDER_KEY_HEADERS = frozenset({"authorization", "x-api-key", "api-key", "x-goog-api-key"})
+
+
+_log = logging.getLogger("kognita.gateway")
 
 
 class _EvidenceStoreUnavailable(KognitaError):
@@ -1089,12 +1093,14 @@ class Gateway:
             try:
                 with session_scope(self.engine) as owned:
                     response = self._handle(owned, method, path, headers, body, run=run)
-            except _EvidenceStoreUnavailable:
+            except _EvidenceStoreUnavailable as exc:
+                _log.error("503 evidence store unavailable: %s", evidence_failure(exc))
                 response = _json_response(503, {"error": "evidence store unavailable", "rule_id": "R13"})
         else:
             try:
                 response = self._handle(session, method, path, headers, body, run=run)
-            except _EvidenceStoreUnavailable:
+            except _EvidenceStoreUnavailable as exc:
+                _log.error("503 evidence store unavailable: %s", evidence_failure(exc))
                 session.rollback()
                 response = _json_response(503, {"error": "evidence store unavailable", "rule_id": "R13"})
         if response.status == 503:

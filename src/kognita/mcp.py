@@ -36,6 +36,7 @@ not implement is not forwarded either.
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -49,7 +50,7 @@ from kognita.classify import PatternClassifier, most_sensitive
 from kognita.db import create_all, make_engine, session_scope
 from kognita.envelope import Check, Envelope, Evaluation
 from kognita.evidence import EvidenceWriter
-from kognita.exceptions import ConfigError, KognitaError
+from kognita.exceptions import ConfigError, KognitaError, evidence_failure
 from kognita.gateway import ClientConfiguration, _bound_principal, _identity, _credential_checks
 from kognita.tools import ToolRegistry, run_governed
 from kognita.vocabulary import CheckResult, Classification, Outcome
@@ -58,6 +59,9 @@ _IMPLEMENTED = frozenset({"initialize", "ping", "tools/list", "tools/call"})
 _PROTOCOL_VERSION = "2025-03-26"
 
 Transport = Callable[[str, str, Mapping[str, str], bytes], tuple[int, Mapping[str, str], bytes]]
+
+
+_log = logging.getLogger("kognita.mcp")
 
 
 class _EvidenceStoreUnavailable(KognitaError):
@@ -619,16 +623,17 @@ class McpProxy:
                 with session_scope(self.engine) as owned:
                     return self._handle(owned, method, path, headers, body)
             except _EvidenceStoreUnavailable as exc:
-                return self._unavailable(exc.rpc_id)
+                return self._unavailable(exc)
         try:
             return self._handle(session, method, path, headers, body)
         except _EvidenceStoreUnavailable as exc:
             session.rollback()
-            return self._unavailable(exc.rpc_id)
+            return self._unavailable(exc)
 
-    def _unavailable(self, rpc_id: Any) -> McpResponse:
+    def _unavailable(self, exc: _EvidenceStoreUnavailable) -> McpResponse:
+        _log.error("503 evidence store unavailable: %s", evidence_failure(exc))
         return _rpc_error(
-            rpc_id,
+            exc.rpc_id,
             code=-32001,
             message="evidence store unavailable",
             status=503,

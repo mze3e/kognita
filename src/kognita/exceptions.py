@@ -54,3 +54,22 @@ def extract_api_error(exc: Exception) -> str:
     if status_code:
         return f"HTTP {status_code}: {detail}"
     return f"{type(exc).__name__}: {detail}"
+
+
+def evidence_failure(exc: BaseException) -> str:
+    """Why an evidence write failed, for the operator's log and never a caller.
+
+    Only text that is fixed in this package or in SQLite is repeated. Any other
+    message can quote a payload or a database parameter, so its type stands in.
+    """
+    import re
+    import sqlite3
+
+    cause = exc.__cause__ or exc
+    text = str(cause)
+    if type(cause) is ValueError and re.match(r"T\d+: ", text):
+        return text
+    origin = getattr(cause, "orig", None)
+    if isinstance(origin, sqlite3.OperationalError):
+        return f"{type(cause).__name__}: {origin}"
+    return type(cause).__name__
