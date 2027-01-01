@@ -49,3 +49,73 @@ def parse_passages(path, *, document):
         raise KognitaError("Kognos could not verify document sections") from exc
     return [Passage(item.text, SectionLocator(**asdict(item.locator)), item.level, item.document_context)
             for item in sections]
+
+
+@dataclass(frozen=True)
+class SnapshotRanking(KognosRanking):
+    """Read one prebuilt scoring generation. Kognita keeps its source ledger."""
+    path: str
+    scorer_name = "kognos.sqlite.hybrid"
+
+    def _store(self):
+        from kognos.passage_store import PassageStore
+        return PassageStore(self.path, self.model, self.dimension)
+
+    def score_authorized_passages(self, query, vector, passages):
+        from kognos.passage_store import passage_key
+        return self._store().score(query, vector, (passage_key(*row) for row in passages),
+                                   numpy_compat=True)
+
+
+def export_snapshot(session, destination, *, embedder):
+    """Copy one committed corpus into a new scoring generation, without changing source rows.
+
+    The deployment owner runs this offline for the entire database. Do not
+    expose this function as a request operation. Use a fresh read session.
+    """
+    from sqlmodel import select
+    from kognita.models import KnowledgeItem
+    from kognos.passage_store import PassageStore
+
+    if session.new or session.dirty or session.deleted:
+        raise ValueError("Use a clean source session")
+    store = PassageStore(destination, embedder.model, embedder.dimension)
+
+    def rows():
+        statement = select(KnowledgeItem).order_by(KnowledgeItem.id).execution_options(
+            populate_existing=True, yield_per=256)
+        result = session.exec(statement)
+        try:
+            for item in result:
+                if item.embedding is not None and (item.embedding_model != store.model
+                        or item.embedding_dim != store.dimension):
+                    raise ValueError("Reindex with the selected model before migration")
+                yield item.title, item.body, item.embedding
+        finally:
+            result.close()
+    return store.build(rows())
+
+
+def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=None, use_case=""):
+    """Compare the default consumer's ordered results offline for one serving scope.
+
+    Run on a stationary copy with the same deterministic local embedder.
+    Return only counts. A mismatch stops the check at its one-based position.
+    """
+    from kognita.retrieval import retrieve
+
+    if isinstance(queries, (str, bytes)):
+        raise ValueError("Expected a collection of queries")
+    counts = []
+    for number, query in enumerate(queries, start=1):
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError(f"Invalid parity query {number}")
+        scope = dict(zone=zone, ceiling=ceiling, use_case=use_case)
+        expected = retrieve(session, query, embedder=reader.embedder, **scope)
+        actual = retrieve(session, query, embedder=reader, **scope)
+        if expected != actual:
+            raise ValueError(f"Retrieval mismatch at query {number}")
+        counts.append(len(actual))
+    if not counts or not any(counts):
+        raise ValueError("Include at least one matching query for this scope")
+    return tuple(counts)
