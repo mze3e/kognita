@@ -29,3 +29,9 @@ Use a unique, stable KOGNITA_CONTROL_DEPLOYMENT per evidence store and a host-ow
 Call packs.activation.preview with the full intended name-to-content-hash map, host directories and an integer Unix expiry within one hour. Each operator should inspect both inventories, the named rules, facts and the actual files for each changed hash. Both independently sign the UTF-8 canonical_json of that exact preview. Call activate in a fresh transaction with the same inputs, a mapping of names to hex signatures and the evidence writer. Commit on success and roll back on error. Omission removes a pack. An empty map withdraws all controls. All changes require both signatures, including additions.
 
 Use active_domains on every managed snapshot and pass its complete result to bind_domains. Keep approved directories available by digest. Missing or changed data must stop the operation. This API does not automatically intercept ingress or replace legacy standalone policy administration. Use external evidence head checkpoints to detect database rollback or truncation. Chain verification alone cannot detect restoration of an older consistent database.
+
+## Installed controls
+
+Declare an entry point in the kognita.control_packs group, for example clinical = "example.controls.clinical". The value names a dotted data directory relative to the distribution root. Include pack.toml and listed YAML data there in the wheel. Do not put Python files, symlinks or client and product fixtures in that directory. Only unpacked installations with distribution metadata and a file inventory are supported.
+
+packs.discovery.installed_controls returns the root and observed digest for each candidate. It never loads the entry point. Independently verify the package source, review the actual bytes and pin the approved digest. Discovery alone grants no authority. Install packages only in a trusted environment since Python installation and interpreter startup can themselves execute code.
