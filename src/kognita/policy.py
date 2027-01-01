@@ -1004,6 +1004,9 @@ def _validator_audience_messages(rule: dict[str, Any]) -> list[str]:
             )
         ):
             messages.append("validator_audiences values must list rm, client, or both")
+    from kognita.verification import widened_statuses
+    for status in widened_statuses(mapping):
+        messages.append(f"validator_audiences may not widen the audiences for {status}")
     return messages
 
 

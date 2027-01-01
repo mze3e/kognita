@@ -1271,3 +1271,27 @@ def test_a_scheduled_row_with_a_non_utc_start_can_be_superseded(tmp_path):
         supersede_policy(session, row, at=datetime(2999, 6, 1, tzinfo=timezone.utc))
     with session_scope(engine) as session:
         assert len(session.exec(select(Policy)).all()) == 2
+
+
+@pytest.mark.parametrize("status", ["BLOCKED", "UNVERIFIED", "CONFLICTING", "STALE", "INFERRED"])
+def test_pack_cannot_widen_claim_release(tmp_path, status):
+    _pack_dir(tmp_path, "research", {"audience": "XX"})
+    policy = tmp_path / "user/research/policy/audience.yaml"
+    policy.write_text(f"""id: audience
+regime: INTERNAL
+rule_type: CONTENT_POLICY
+citation: Review
+effective_from: "2020-01-01T00:00:00+00:00"
+rule:
+  validator_audiences:
+    {status}: [client]
+""")
+    assert _load(tmp_path, "research") == 1
+    assert not (tmp_path / "store.db").exists()
+    policy.write_text(policy.read_text().replace(f"{status}: [client]", "VERIFIED: [rm]"))
+    assert _load(tmp_path, "research") == 0
+    with pytest.raises(PackError, match="widen"):
+        overlay = tmp_path / "overlay"
+        overlay.mkdir()
+        (overlay / "override.yaml").write_text(policy.read_text().replace("VERIFIED: [rm]", "BLOCKED: [rm]"))
+        resolve_pack("research", user_root=tmp_path / "user", overlay=overlay)
