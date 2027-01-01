@@ -1131,6 +1131,62 @@ class Gateway:
         except Exception as exc:
             raise _EvidenceStoreUnavailable(str(exc)) from exc
 
+    @staticmethod
+    def _reserve_writer(session):
+        # Reserve before SAVEPOINT reads so concurrent retries queue instead
+        # of trying to upgrade competing SQLite read transactions.
+        if session.get_bind().dialect.name == "sqlite":
+            session.connection().exec_driver_sql("UPDATE evidence_events SET sequence = sequence WHERE 0")
+
+    def _open_run(self, session, headers):
+        from uuid import uuid5, NAMESPACE_URL
+        from sqlalchemy import update
+        from kognita.models import Agent, RunRecord, _RunScope
+        from kognita.authority import _lineage_valid
+        from kognita._fleet import _run_checks
+        from kognita._isolation import _emit
+
+        denied = _json_response(403, {"error": "run unavailable"})
+        name, trigger, checks = _identity(self.client, headers)
+        principal, purpose, extra = _bound_principal(self.client, headers, self.purposes)
+        did = headers.get("delegation_id")
+        if (not did or not name or trigger or checks or extra or headers.get("agent_name") != name
+                or headers.get("principal") != principal or headers.get("purpose") != purpose
+                or any(c.result != CheckResult.PASS for c in _credential_checks(session, name, headers))):
+            return denied
+        # Serialize creation with run rotation. One delegation has one shared budget.
+        session.execute(update(Agent).where(Agent.name == name).values(name=Agent.name))
+        now = self.evidence.clock()
+        snapshot = load_snapshot(session, as_of=now, _evidence=self.evidence, _agent_name=name)
+        agent = snapshot.agents.get(name)
+        grant = next((r[3] for r in snapshot._authority if r[0] == did and r[1] == "delegation"), {})
+        if (not agent or agent.kill_switch or agent.principal != principal or purpose not in (agent.use_cases or [])
+                or not _lineage_valid(did, snapshot._authority, now)
+                or grant.get("_run") or grant.get("_parent")
+                or grant.get("agent") != name or grant.get("human") != principal
+                or grant.get("purpose") != purpose or grant.get("jurisdiction") != self.client.actor_location
+                or any(c.result != CheckResult.PASS for c in _credential_checks(session, name, headers))):
+            _emit(session, self.evidence, name, "RUN_OPEN_DENIED")
+            return denied
+        rid = str(uuid5(NAMESPACE_URL, "kognita:delegation:" + did))
+        if session.get(RunRecord, rid, populate_existing=True):
+            if not session.get(_RunScope, rid, populate_existing=True):
+                return denied
+            bound = _load_run(session, rid)
+            from kognita.tools import _wall_clock_exceeded
+            if (bound.control_state != "live" or _wall_clock_exceeded(bound, now)
+                    or (bound.max_calls is not None and bound.calls_used >= bound.max_calls)):
+                return denied
+        else:
+            bound = Run(id=rid, max_calls=32, wall_clock_seconds=3600, started_at=now)
+        envelope = Envelope(principal=principal, purpose=purpose, agent_name=name,
+                            delegation_id=did, tool="open_run", actor_location=self.client.actor_location)
+        if any(c.result != CheckResult.PASS for c in _run_checks(session, bound, envelope, self.evidence)):
+            return denied
+        response = _json_response(200, {"runId": rid})
+        response.headers["x-kognita-governance"] = "required"
+        return response
+
     def _handle(
         self,
         session: Session,
@@ -1151,6 +1207,15 @@ class Gateway:
             payload = json.loads(body.decode("utf-8")) if body else None
         except (UnicodeDecodeError, json.JSONDecodeError):
             return _json_response(400, {"error": "request body is not JSON"})
+        if path == "/v1/runs":
+            if (not governed or payload != {} or self.run or run or _held
+                    or "run_id" in headers or "system_trigger" in headers):
+                return _json_response(400, {"error": "invalid run request"})
+            def allocate():
+                self._reserve_writer(session)
+                with session.begin_nested():
+                    return self._open_run(session, headers)
+            return self._store(allocate)
         if not isinstance(payload, dict) or not isinstance(payload.get("model"), str) or not payload["model"]:
             return _json_response(400, {"error": "request body has no model"})
         if payload.get("stream") is True:

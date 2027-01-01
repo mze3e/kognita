@@ -70,6 +70,25 @@ def test_model_references_are_from_the_recorded_decision(session, evidence):
     assert "agent_credential" not in backend.calls[0]["headers"]
 
 
+def test_reopen_never_resets_expired_or_exhausted_budget(session, evidence):
+    from datetime import timedelta
+    from kognita.models import RunRecord
+    gateway, backend, headers = _setup(session, evidence)
+    headers.update(principal="alice", purpose="COLLABORATION")
+    headers["x-kognita-governance"] = "required"
+    def start():
+        return gateway.handle("POST", "/v1/runs", headers, b"{}", session=session)
+    run = session.get(RunRecord, json.loads(start().body)["runId"])
+    run.calls_used = run.max_calls
+    session.flush()
+    assert start().status == 403
+    run.calls_used = 0
+    run.started_at = evidence.clock() - timedelta(hours=2)
+    session.flush()
+    assert start().status == 403
+    assert not backend.calls and len(session.exec(select(RunRecord)).all()) == 1
+
+
 def test_held_model_exposes_only_its_approval(session, evidence):
     from test_approval_continuation import _hold
     from kognita.models import Approval
@@ -136,3 +155,86 @@ def test_unavailable_references_withhold_completion(session, evidence, monkeypat
     result = gateway.handle("POST", PATH, headers, _body("hello"), session=session, run=Run())
     assert result.status == 503 and "x-kognita-governance" not in result.headers
     assert b"choices" not in result.body
+
+
+def test_open_run_bound_and_budget_preserved(session, evidence):
+    from kognita.models import RunRecord
+    gateway, backend, headers = _setup(session, evidence)
+    headers.update(principal="alice", purpose="COLLABORATION")
+    headers["x-kognita-governance"] = "required"
+
+    def start(body=b"{}", **changes):
+        return gateway.handle("POST", "/v1/runs", {**headers, **changes}, body, session=session)
+
+    for change in (dict(principal="mallory"), dict(agent_credential="wrong"), dict(purpose="OTHER"),
+                   dict(delegation_id="wrong"), dict(agent_name="other"), dict(run_id="mine")):
+        assert start(**change).status in (400, 403)
+    assert start(b'{"max_calls":999}').status == 400
+    assert not backend.calls and not session.exec(select(RunRecord)).all()
+    result = start()
+    assert result.status == 200
+    rid = json.loads(result.body)["runId"]
+    assert gateway.handle("POST", PATH, dict(headers, run_id=rid), _body("hello"), session=session).status == 200
+    assert start().body == result.body
+    row = session.get(RunRecord, rid)
+    assert row.calls_used == 1
+    assert len(backend.calls) == 1
+
+
+def test_delegated_runtime_opens_run_before_model(session, evidence):
+    from pathlib import Path
+    import subprocess
+    import threading
+    from kognita.models import RunRecord
+    checkout = Path(__file__).resolve().parents[2] / "kontexa"
+    if not checkout.is_dir():
+        pytest.skip("Needs paired Kontexa")
+    gateway, backend, headers = _setup(session, evidence)
+    session.commit()
+    backend.response = b'{"model":"gateway-model","choices":[{"message":{"role":"assistant","content":"ready"}}]}'
+    with gateway._make_server("127.0.0.1", 0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = subprocess.run(["node", "--input-type=module", "-e", """
+import { GovernedRuntime, GovernedToolDispatcher, KognitaGatewayClient } from './src/index.js';
+import { readFileSync } from 'node:fs';
+const { gatewayUrl, delegationId, workloadToken } = JSON.parse(readFileSync(0, 'utf8'));
+const runtime = new GovernedRuntime({
+  manifest: {agentId:'dossier-agent', useCase:'COLLABORATION', authorityLevel:'Act with approval', stepCap:5},
+  gateway: new KognitaGatewayClient({gatewayUrl, delegationId}),
+  dispatcher: new GovernedToolDispatcher({proxyUrl:gatewayUrl})
+});
+await runtime.run({model:'gateway-model', messages:[{role:'user',content:'hello'}],
+  principalId:'alice',purpose:'COLLABORATION',workloadToken});
+"""], cwd=checkout, capture_output=True, text=True, timeout=25, input=json.dumps({
+                "gatewayUrl": f"http://127.0.0.1:{server.server_port}",
+                "delegationId": headers["delegation_id"], "workloadToken": headers["agent_credential"]}))
+            assert result.returncode == 0, result.stderr
+            assert len(backend.calls) == 1
+            assert session.exec(select(RunRecord)).one().calls_used == 1
+        finally:
+            server.shutdown()
+            thread.join(5)
+
+
+def test_run_open_refuses_revoked_or_paused(session, evidence):
+    from kognita.models import RunRecord
+    from kognita.authority import revoke
+    gateway, backend, headers = _setup(session, evidence)
+    headers.update(principal="alice", purpose="COLLABORATION")
+    headers["x-kognita-governance"] = "required"
+
+    def start():
+        return gateway.handle("POST", "/v1/runs", headers, b"{}", session=session)
+
+    rid = json.loads(start().body)["runId"]
+    row = session.get(RunRecord, rid)
+    row.control_state = "paused"
+    session.flush()
+    assert start().status == 403
+    row.control_state = "live"
+    revoke(session, headers["delegation_id"], evidence=evidence, actor_id="alice")
+    session.flush()
+    assert start().status == 403
+    assert not backend.calls
