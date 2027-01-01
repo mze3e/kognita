@@ -16,8 +16,15 @@ The ESMA report distinguishes staff training, suitability, claims, bias
 evaluation, provider oversight and human review. The voluntary RBI report
 distinguishes materiality, human involvement, provider oversight, authority,
 customer transparency, grievance handling and outcomes. A reference to
-a case is insufficient to claim resolution. Human-service handoff and
-independent case-system disposition verification remain separate work.
+a case is insufficient to claim resolution. The RBI report includes a
+`grievances` list. The host records a handoff through
+`kognita.assurance.recourse.handoff`. Its status is `unknown` until
+`resolve` records a matching independent human review and case-system
+disposition. At that point the report shows `verified` with the handoff
+and disposition evidence sequences. Earlier snapshots retain the earlier
+status. The institution operates the actual service channel and case
+system and retains the source packets. A case status alone does not
+establish compliance with a supervisory theme.
 
 Owner references include an assessment instant and an exclusive review
 deadline. The default window is 90 days from assessment, capped at 366

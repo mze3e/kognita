@@ -12,15 +12,26 @@ from kognita.credentials import verify
 from kognita.envelope import Check, RuleContext
 from kognita.models import Policy
 from kognita.packs.catalog import PackError
-from kognita.rules import attribute_allowlist, attribute_denylist, requires_flag
+from kognita.rules import attribute_allowlist, attribute_denylist, principal_equality, requires_flag
 from kognita.vocabulary import CheckResult
 
 _PRIMITIVES = {
     "ATTRIBUTE_ALLOWLIST": ("allow", attribute_allowlist),
     "ATTRIBUTE_DENYLIST": ("deny", attribute_denylist),
+    "PRINCIPAL_EQUALITY": ("equals", principal_equality),
     "REQUIRES_FLAG": ("flags", requires_flag),
 }
 _TYPES = {"boolean": bool, "string": str, "integer": int}
+
+
+def _fact_names(rule):
+    key, _ = _PRIMITIVES[rule.rule_type]
+    reads = rule.rule.get(key)
+    if key == "equals":
+        if not isinstance(reads, str):
+            raise PackError("Expected one principal fact")
+        return (reads,)
+    return reads
 
 
 @dataclass(frozen=True)
@@ -45,8 +56,9 @@ class Domain:
             if rule.rule_type not in _PRIMITIVES or rule.applies_to:
                 raise PackError("Unsupported domain rule")
             key, _ = _PRIMITIVES[rule.rule_type]
-            reads = rule.rule.get(key)
+            reads = _fact_names(rule)
             if not reads or any(f not in self.facts or
+                                (key == "equals" and self.facts[f] != "string") or
                                 (key == "flags" and self.facts[f] != "boolean") for f in reads):
                 raise PackError("Undeclared or mistyped domain fact")
 
@@ -116,9 +128,8 @@ def _bind(active, sources, facts, client_facing, agent_name):
             seen.add(rule.id)
             if selected is not None and domain.name not in selected:
                 continue
-            key, _ = _PRIMITIVES[rule.rule_type]
             values = {}
-            for fact in rule.rule[key]:
+            for fact in _fact_names(rule):
                 value = facts.get(fact)
                 valid = type(value) is _TYPES[domain.facts[fact]]
                 if isinstance(value, str) and not value.strip():
