@@ -704,7 +704,8 @@ def record(
     # The run update already holds SQLite's writer reservation. Reuse only
     # the exact live hold after all current policy checks have run.
     if (create_approval and evaluation.outcome == Outcome.HUMAN_APPROVAL
-            and any(c.check == "KOGNOS-WRITE" and c.result == CheckResult.PASS for c in evaluation.checks)):
+            and ((envelope.tool == "model_call" and envelope.arguments.get("_governed_run"))
+                 or any(c.check == "KOGNOS-WRITE" and c.result == CheckResult.PASS for c in evaluation.checks))):
         from dataclasses import replace
         from kognita.models import _ApprovalContinuation, as_utc
         from kognita.vocabulary import ApprovalStatus
