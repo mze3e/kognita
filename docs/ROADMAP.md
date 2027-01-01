@@ -1185,7 +1185,7 @@ Treat these as **test-first verification packages**; only confirmed failures bec
 
 **Timeline:** to be decided. It comes before 1.0 (Q2 2028). The EU (2 December 2026) and Australian (10 December 2026) dates below have already passed, so deployments they apply to need this before 1.0.
 
-None of this is built. A12 currently has MAS, HKMA-ART, FSB, OCC, SEC and FCA profiles only. The items add evidence profiles and, where stated, configured approval gates. They add no universal default restriction and claim no legal compliance.
+A12 now includes ESMA and RBI-RAAI evidence mappings. Remaining acceptance checks include independent verification of external records. The items add evidence profiles and, where stated, configured approval gates. They add no universal default restriction and claim no legal compliance.
 
 ### Regulatory evidence extensions (planned)
 
@@ -1195,12 +1195,12 @@ None of this is built. A12 currently has MAS, HKMA-ART, FSB, OCC, SEC and FCA pr
 
 ### RBI RAAI evidence and customer recourse (proposed)
 
-- [ ] **RBI RAAI evidence profile (proposed):** extend A12 with a versioned RBI-RAAI profile for the voluntary 10 December 2026 guidance. Map materiality, human involvement, provider assurance, agent authority, customer transparency, human review, grievance redress and outcome evidence to existing controls; explicitly report external evidence and unknowns rather than infer compliance. Add point-in-time and missing-evidence tests; no default policy changes. See [control-frameworks.md](control-frameworks.md#india-rbi-responsible-adoption-of-ai-10-december-2026).
+- [ ] **RBI RAAI evidence profile (partial):** extend A12 with a versioned RBI-RAAI profile for the voluntary 10 December 2026 guidance. Map materiality, human involvement, provider assurance, agent authority, customer transparency, human review, grievance redress and outcome evidence to existing controls; explicitly report external evidence and unknowns rather than infer compliance. Add point-in-time and missing-evidence tests; no default policy changes. See [control-frameworks.md](control-frameworks.md#india-rbi-responsible-adoption-of-ai-10-december-2026).
 - [ ] **RBI customer recourse acceptance (proposed, paragraphs 151–153):** reuse PWM `Complaint` / `ComplaintOutcome`, original interaction and decision evidence and the proposed E8 attested human-service handoff. Run the [fictional AI recourse acceptance cases](ontology/pwm/examples/ai-recourse-acceptance.md): prove the conventional channel and authorized review; require verified disposition from the existing grievance system before marking resolved; report acknowledgment-only, missing or mismatched disposition evidence as unresolved/unknown. The case system remains authoritative; no new complaints module, runtime policy or automatically inferred compliance.
 
 ### Definition of Done
 
-- [ ] ESMA and RBI-RAAI profiles are versioned, selectable from the assurance CLI and produce point-in-time reports.
+- [x] ESMA and RBI-RAAI profiles are versioned, selectable from the assurance CLI and produce point-in-time reports.
 - [ ] Acceptance: negative tests for missing/stale evidence, explicit applicability and exceptions, and point-in-time reconstruction. No universal default restrictions or claims of legal compliance.
 - [ ] Every item above is delivered, or explicitly marked boundary or deferred with a reason.
 
