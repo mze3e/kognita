@@ -3,7 +3,14 @@
 Created by `kognita scaffold --template governed-agent`. The directory holds this
 app and a SQLite policy and evidence store (`kognita.db`).
 
-From the directory:
+Install Kognos in the same Python environment before running the demo:
+
+```bash
+python -m pip install "kognos==0.2.1"
+```
+
+For the optional example import, use `"kognos[docling]==0.2.1"` instead.
+From the scaffold directory:
 
 ```bash
 python run_demo.py
@@ -20,7 +27,7 @@ The gateway call is made before the row is edited, so the manifest is on the cha
 
 ### Search with a local Kognos generation
 
-Use a fresh scaffold and the matching Kognos checkout. The optional example
+Use a fresh scaffold and the matching Kognos version. The optional example
 import requires its document extra. The following runs only the ordinary
 search workflow, with the synthetic study and no provider.
 

@@ -89,3 +89,52 @@ def test_consumer_rehearsal_checks_order_and_scope(session, tmp_path):
         check_parity(session, reader, ["minutes"], zone="GB")
     with pytest.raises(ValueError, match="collection"):
         check_parity(session, reader, "minutes", zone="SG")
+
+
+def test_paragraph_snippets_live_and_snapshot_are_authorized_and_fail_closed(
+        session, evidence, tmp_path, monkeypatch):
+    from kognita._passages import retrieve as governed_retrieve
+    from kognita.models import EvidenceEvent
+    from kognita_kognos.ranking import KognosRanking
+    from sqlmodel import select
+    import kognos.ranking as ranking
+
+    model = HashingEmbedder()
+    index_item(session, title="notes", body="Unrelated introduction.\n\nAlpha beta details.\n\nAlpha beta later.",
+               zones=["SG"], embedder=model)
+    index_item(session, title="secret", body="Alpha beta restricted.\n\nHidden content.",
+               zones=["GB"], embedder=model)
+    session.commit()
+    path = tmp_path / "paragraphs.sqlite"
+    export_snapshot(session, path, embedder=model)
+    original = ranking.score_passages
+    batches = []
+
+    def observe(query, vector, rows, **kwargs):
+        rows = list(rows)
+        batches.append(rows)
+        return original(query, vector, rows, **kwargs)
+
+    monkeypatch.setattr(ranking, "score_passages", observe)
+    live = governed_retrieve(session, "alpha beta", zone="SG", embedder=KognosRanking(model),
+                             evidence=evidence, correlation_id="paragraph-live")
+    snapshot = governed_retrieve(session, "alpha beta", zone="SG",
+                                 embedder=SnapshotRanking(model, str(path)),
+                                 evidence=evidence, correlation_id="paragraph-snapshot")
+    assert live == snapshot
+    assert [hit.snippet for hit in live] == ["Alpha beta details."]
+    assert all("restricted" not in row[1] for batch in batches for row in batch)
+    events = session.exec(select(EvidenceEvent)).all()
+    retrievals = [event for event in events if event.correlation_id in
+                  {"paragraph-live", "paragraph-snapshot"}]
+    assert len(retrievals) == 2
+    assert all(event.payload["items"][0]["content_hash"] for event in retrievals)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("paragraph scoring failed")
+
+    monkeypatch.setattr(ranking, "score_passages", broken)
+    with pytest.raises(RuntimeError, match="paragraph scoring failed"):
+        governed_retrieve(session, "alpha beta", zone="SG",
+                          embedder=SnapshotRanking(model, str(path)), evidence=evidence,
+                          correlation_id="paragraph-failed")

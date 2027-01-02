@@ -211,7 +211,7 @@ def retrieve(
     scorer_name = getattr(embedder, "scorer_name", "custom")
     try:
         if not callable(scorer) or index is not None:
-            raise ValueError("Search requires kognita_kognos.ranking.KognosRanking or SnapshotRanking, or kognita_kognos.Mount")
+            raise ValueError("Search requires kognita_kognos.ranking.KognosRanking or SnapshotRanking")
         if candidates:
             query_vector = embedder.embed(query)
             import math
@@ -220,6 +220,44 @@ def retrieve(
             if len(scores) != len(candidates) or any(
                     type(value) not in (int, float) or not math.isfinite(value) for value in scores):
                 raise ValueError("Invalid passage scores")
+        selector = getattr(embedder, "passage_snippet", None)
+        if candidates:
+            for item, score in zip(candidates, scores):
+                if score >= min_score:
+                    ranked.append((item, score))
+            ranked.sort(key=lambda pair: (-pair[1], pair[0].id or 0))
+
+            for item, score in ranked[:top_k]:
+                kept, warning = _admit_retrieved(
+                    session, item, use_case=use_case, evidence=evidence, correlation_id=correlation_id,
+                )
+                if not kept:
+                    continue
+                selected.append((item, score, warning))
+
+            hits = [
+                Retrieved(
+                    id=item.id or 0,
+                    title=item.title,
+                    snippet=selector(query, item.body) if callable(selector) else item.body,
+                    kind=item.kind,
+                    classification=Classification(item.classification),
+                    source_label=item.source_label,
+                    published_at=as_utc(item.published_at),
+                    score=round(score, 4),
+                    document_ref=item.document_ref,
+                    page=item.page,
+                    section_path=tuple(item.section_path or ()),
+                    char_start=item.char_start,
+                    char_end=item.char_end,
+                    block_char_start=item.block_char_start,
+                    block_char_end=item.block_char_end,
+                    classification_rule=item.classification_rule,
+                    warning=warning,
+                )
+                for item, score, warning in selected
+            ]
+
     except Exception:
         if evidence is not None:
             evidence.emit(session, correlation_id=correlation_id, event_type=EventType.RETRIEVAL,
@@ -227,43 +265,6 @@ def retrieve(
                 payload={"scorer": scorer_name, "outcome": "SCORING_FAILED", "returned_ids": [],
                          "candidate_count": len(candidates)})
         raise
-    if candidates:
-        for item, score in zip(candidates, scores):
-            if score >= min_score:
-                ranked.append((item, score))
-        ranked.sort(key=lambda pair: (-pair[1], pair[0].id or 0))
-
-        for item, score in ranked[:top_k]:
-            kept, warning = _admit_retrieved(
-                session, item, use_case=use_case, evidence=evidence, correlation_id=correlation_id,
-            )
-            if not kept:
-                continue
-            selected.append((item, score, warning))
-
-        hits = [
-            Retrieved(
-                id=item.id or 0,
-                title=item.title,
-                snippet=item.body,
-                kind=item.kind,
-                classification=Classification(item.classification),
-                source_label=item.source_label,
-                published_at=as_utc(item.published_at),
-                score=round(score, 4),
-                document_ref=item.document_ref,
-                page=item.page,
-                section_path=tuple(item.section_path or ()),
-                char_start=item.char_start,
-                char_end=item.char_end,
-                block_char_start=item.block_char_start,
-                block_char_end=item.block_char_end,
-                classification_rule=item.classification_rule,
-                warning=warning,
-            )
-            for item, score, warning in selected
-        ]
-
     if evidence is not None:
         returned = [(item, score) for item, score, _warning in selected]
         store = RetentionStore()

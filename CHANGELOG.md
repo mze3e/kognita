@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Removed native search and parsing modules `kognita.ingest`, `kognita.retrieval`, and `kognita.vectors`, the `docling`, `vec`, and `local-embeddings` extras, and the local embedding server example.
 - Broker retrieval requires an authorized Kognos scorer. Pinned evidence, replay, reconstruction and the retrieval failure drill retain their governance responsibilities.
-- Migrate document parsing and search to Kognos. Use `kognos serve` with `kognita_kognos.Mount`, or use `KognosRanking` or `SnapshotRanking` for authorized stored passages. See [the migration guide](docs/scoped-ranking.md).
+- Migrate document parsing and search to Kognos. Configure `kognita_kognos.Mount` and run `kognita serve --mcp --root-config config.json` (see the [mount guide](docs/kognos.md); do not expose a second HTTP endpoint), or use `KognosRanking` or `SnapshotRanking` for authorized stored passages. See [the migration guide](docs/scoped-ranking.md).
 
 ## [0.10.0] - 2027-01-02
 

@@ -254,7 +254,7 @@ assert "S2-DEPLOYMENT-MODE" in [c.citation for c in evaluation.failures()]
 
 **The MCP proxy.** `kognita serve --mcp --root-config config.json` fronts the MCP servers named in that file. The file also names the policy pack, the evidence database, and the default actor context. Every call becomes an envelope and is authorized with `run_governed()`. The backend is contacted only when the call is released: an allow, or a human approval that already has a live grant. A denial, an escalation, and an ungranted human approval return the outcome and the citations. If the evidence store cannot record the call, the proxy refuses it and does not forward. It has no degraded mode.
 
-**Flagship demo.** `kognita scaffold --template governed-agent` creates a small app and a SQLite policy and evidence store.
+**Flagship demo.** `kognita scaffold --template governed-agent` creates a small app and a SQLite policy and evidence store. The default demo requires Kognos 0.2.1 installed in the same environment; see the [demo setup](examples/governed-agent/README.md).
 
 **Conformance.** The [conformance kit](#conformance) asserts that a domain pack's rules are decided fail-closed, cited, and evidenced.
 

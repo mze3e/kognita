@@ -82,5 +82,6 @@ def test_scoring_failure_is_evidenced(session, evidence, monkeypatch):
 def test_empty_corpus_requires_valid_scorer(session, embedder):
     from kognita._passages import retrieve as governed_retrieve
 
-    with pytest.raises(ValueError, match="Search requires"):
+    with pytest.raises(ValueError, match="KognosRanking or SnapshotRanking") as exc:
         governed_retrieve(session, "query", zone="SG", embedder=embedder)
+    assert "Mount" not in str(exc.value)

@@ -25,6 +25,21 @@ class KognosRanking:
 
     scorer_name = "kognos.hybrid"
 
+    def passage_snippet(self, query, body):
+        """Choose the earliest paragraph with the greatest lexical overlap."""
+        import math
+        import re
+        from kognos.ranking import score_passages
+
+        paragraphs = [part.strip() for part in re.split(r"\n\s*\n", body) if part.strip()]
+        if len(paragraphs) <= 1:
+            return paragraphs[0] if paragraphs else body.strip()
+        scores = score_passages(query, [], (("", part, None) for part in paragraphs))
+        if len(scores) != len(paragraphs) or any(
+                type(score) not in (int, float) or not math.isfinite(score) for score in scores):
+            raise ValueError("Invalid paragraph scores")
+        return paragraphs[max(range(len(paragraphs)), key=lambda index: scores[index])]
+
     def score_authorized_passages(self, query, vector, passages):
         from kognos.ranking import score_passages
         rows = list(passages)
