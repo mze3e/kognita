@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-02
+
+This release ships the integration stack merged in #211 (source pull requests #185, #187 to #210 and #191), and the fixes in #184 and #205. Releases before 1.0 may break compatibility between minor versions. It is not a production-readiness or security sign-off.
+
+### Integration
+
+- Delegated model calls return gateway evidence, and delegated run creation is bound to a persistent budget.
+- Human model decisions are authenticated, and runtime restart is tested. Stateless MCP tools are authenticated, and the backend identity is bound to the proxy decision.
+- Connected deployment credentials and gateway liveness are checked.
+- Configured approvals are gated on provider tests and disclosure evidence. Separate reviewer and case-system evidence is verified for grievance dispositions.
+- Signed domain controls: two enrolled operators are required for managed domain changes, installed domain controls are discovered without loading plugins, signed domain controls apply to every decision on an enrolled engine, typed domain controls are bound to authenticated host scope, and control packs cannot widen claim audiences.
+- Calls to private tool hosts can be held and resumed with a signed human decision. Governed workspace file reads are tested against the separate Kontexa host.
+- Signed client drafts are rejected before promotion even after policy refusal.
+- Kognos parsing and scoring can be used behind broker controls, and scoring inputs can migrate to an optional Kognos snapshot. Scaffold search can run through persistent Kognos generations.
+- ESMA and RBI-RAAI evidence can be reported at a selected instant. The engine is proven on an invented healthcare domain, staged banking data is compared with the live rule inventory offline, and assignment fields are read from scoped domain packs.
+- The proposed knowledge boundary and standards limits are documented (#191).
+
+
 ### Removed
 
 - Working and relationship memory: `MemoryRecord`, `MemoryScope`, `write_memory`, `propose_memory` and `verify_memory`. Kognita no longer stores working or client memory; it governs access to the layer that does. Institutional standards stay, with `Standard`, `propose_standard`, `approve_standard` and `current_standard`. Evidence chains that hold earlier memory events still verify. A standard is still refused when it contains the id of a client with an interaction or a claim, or the text of a client claim. In a database that still holds client memory from an earlier version, its client ids and text are refused too. Text that retention has erased can no longer be compared, and damaged text stops new standards until it is resolved. Finish or reject pending relationship memory proposals before upgrading, because this version cannot verify them. PWM keeps its memory scope codes, which cite an earlier Kognita release; they are no longer compared with Kognita's source.
@@ -468,7 +486,8 @@ Known open review findings (fixes are planned for 0.5.1):
 - Multi-provider LLM support (Anthropic, OpenAI, Groq, Gemini, Ollama)
 - Streamlit demo application
 
-[Unreleased]: https://github.com/mze3e/kognita/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/mze3e/kognita/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/mze3e/kognita/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/mze3e/kognita/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/mze3e/kognita/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/mze3e/kognita/compare/v0.6.1...v0.7.0
