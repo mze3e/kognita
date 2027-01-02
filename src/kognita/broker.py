@@ -1,4 +1,4 @@
-"""The Context Broker — one governed front door.
+"""The Context Broker - one governed front door.
 
 A question arrives, is normalized into an envelope, and is authorized *before*
 anything is retrieved. What comes back is composed deterministically from
@@ -9,8 +9,8 @@ cannot assert something no source supports.
 nothing is fetched and nothing is returned until the approval is actually
 granted. Resuming that held question is :func:`kognita.tools.continue_run`.
 
-Routing is domain-specific — which question shapes map to which tool and
-retrieval mode is a business judgment — so a pack supplies a resolver. The core
+Routing is domain-specific - which question shapes map to which tool and
+retrieval mode is a business judgment - so a pack supplies a resolver. The core
 provides a default that routes on how many subjects are in scope, matching the
 usual case: a question about a subject *and* a related object is an eligibility
 question, one about a subject alone is a context question, and one about neither
@@ -38,7 +38,7 @@ from kognita.governance import (
 from kognita.usecases import _governing_register
 from kognita.models import utcnow
 from kognita.protocols import Embedder
-from kognita.retrieval import Retrieved, ceiling_for, retrieve
+from kognita._passages import Retrieved, ceiling_for, retrieve
 from kognita.interaction import require_interaction
 from kognita.tools import (
     Run,
@@ -131,7 +131,7 @@ def _refused_answer(evaluation: Evaluation, route_name: str) -> BrokerAnswer:
     """The basis for refusing, and nothing retrieved."""
     verb = "denied" if evaluation.outcome == Outcome.DENY else "escalated"
     summary = [f"Request {verb} by governance before any data was retrieved."] + [
-        f"{c.regime}: {c.check} — {c.citation}" for c in evaluation.basis()
+        f"{c.regime}: {c.check} - {c.citation}" for c in evaluation.basis()
     ]
     return BrokerAnswer(
         request_id=evaluation.request_id,
@@ -164,7 +164,7 @@ def _compose_answer(
             summary.append(
                 "Permitted subject to human review before any communication:"
             )
-            summary.extend(f"{c.regime} — {c.citation}" for c in human)
+            summary.extend(f"{c.regime} - {c.citation}" for c in human)
         else:
             summary.append("Permitted under all engaged regimes. Citations below.")
     elif route_name == SUBJECT_CONTEXT:
@@ -403,7 +403,7 @@ def ask(
         # Same rule as the tool runner: prepare the decision, release nothing.
         # The final decision waits until the approval is resolved.
         summary = ["Request held for human approval before any data was retrieved."] + [
-            f"{c.regime}: {c.check} — {c.citation}" for c in evaluation.basis()
+            f"{c.regime}: {c.check} - {c.citation}" for c in evaluation.basis()
         ]
         return BrokerAnswer(
             request_id=evaluation.request_id,

@@ -3,7 +3,14 @@
 Created by `kognita scaffold --template governed-agent`. The directory holds this
 app and a SQLite policy and evidence store (`kognita.db`).
 
-From the directory:
+Install Kognos in the same Python environment before running the demo:
+
+```bash
+python -m pip install "kognos==0.2.1"
+```
+
+For the optional example import, use `"kognos[docling]==0.2.1"` instead.
+From the scaffold directory:
 
 ```bash
 python run_demo.py
@@ -20,7 +27,7 @@ The gateway call is made before the row is edited, so the manifest is on the cha
 
 ### Search with a local Kognos generation
 
-Use a fresh scaffold and the matching Kognos checkout. The optional example
+Use a fresh scaffold and the matching Kognos version. The optional example
 import requires its document extra. The following runs only the ordinary
 search workflow, with the synthetic study and no provider.
 
@@ -30,6 +37,9 @@ python search.py build study.sqlite
 python search.py query study.sqlite
 ```
 
-Run the import once. Skip it to use just the seeded rows. Build at a new
-path after any changes. Each query reopens the generation and uses the
+The scaffold stores embedded knowledge items directly and uses Kognos for
+ranking. The synthetic study import parses passages with Kognos and assigns
+them the conservative C3 classification; production imports need their own
+classification and access controls. Run the import once, or skip it to use
+just the seeded rows. Build at a new path after any changes. Each query reopens the generation and uses the
 ordinary broker. Keep the original store and reader for rollback.

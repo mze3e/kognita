@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "kognita"
 version = "0.10.0"
-description = "Prove an AI answer was permitted — and evidence it. A governed decision, retrieval and evidence library with an AI gateway and MCP proxy."
+description = "Prove an AI answer was permitted - and evidence it. A governed decision, retrieval and evidence library with an AI gateway and MCP proxy."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -34,7 +34,7 @@ classifiers = [
 ]
 
 # The core must install and run on these four alone. Anything that reaches an
-# external system — an LLM provider, a vector extension — is an extra.
+# external system - an LLM provider, a vector extension - is an extra.
 dependencies = [
     "pydantic>=2.7.0",
     "sqlmodel>=0.0.22",
@@ -46,19 +46,6 @@ dependencies = [
 signing = ["cryptography>=42"]
 postgres = ["psycopg[binary]>=3.2"]
 openai = ["openai>=1.91.0"]
-vec = ["sqlite-vec>=0.1.6"]
-local-embeddings = [
-    "fastapi>=0.115.0",
-    "uvicorn>=0.30.0",
-    "sentence-transformers>=3.0.0",
-]
-# Pinned exactly. Named format extras only: not feat-chunking (transformers
-# and tree-sitter grammars), not format-pdf, and not the docling metapackage
-# (torch). PDF headings come from a layout model that pulls torch, so the
-# extra does not ship a PDF parser it cannot use.
-docling = [
-    "docling-slim[format-docx,format-html,format-markdown]==2.140.0",
-]
 # One extra per framework adapter. They are not part of `all`: hermes-agent
 # pins its own openai and pydantic, and the others pull their SDKs.
 hermes-agent = ["hermes-agent>=0.19.0"]
@@ -72,7 +59,7 @@ otel = [
     "opentelemetry-exporter-otlp-proto-http>=1.27.0",
 ]
 all = [
-    "kognita[openai,vec,local-embeddings]",
+    "kognita[openai]",
 ]
 dev = [
     "pytest>=8.0.0",
@@ -80,7 +67,7 @@ dev = [
 ]
 
 # hermes-agent pins openai, pydantic and requests exactly. It cannot share an
-# environment with the other framework extras, the openai extra, or docling.
+# environment with the other framework extras, the openai extra.
 [tool.uv]
 conflicts = [
     [
@@ -98,10 +85,6 @@ conflicts = [
     [
         { extra = "hermes-agent" },
         { extra = "openai" },
-    ],
-    [
-        { extra = "hermes-agent" },
-        { extra = "docling" },
     ],
 ]
 
@@ -213,23 +196,21 @@ source_modules = [
     "kognita.postgres",
     "kognita.registry",
     "kognita.replay",
+    "kognita._passages",
     "kognita.reconstruct",
     "kognita.recorder",
     "kognita.review",
     "kognita.retention",
     "kognita.sensitive",
     "kognita.revocation",
-    "kognita.retrieval",
     "kognita.rules",
     "kognita.tools",
     "kognita.usecases",
-    "kognita.vectors",
     "kognita.verification",
     "kognita.vocabulary",
 ]
 forbidden_modules = [
     "kognita.adapters",
-    "kognita.ingest",
     "kognita.policy",
     "kognita.testing",
     "kognita.cli",
@@ -301,22 +282,6 @@ forbidden_modules = [
     "ruamel",
 ]
 
-[[tool.importlinter.contracts]]
-name = "ingestion does not import docling"
-type = "forbidden"
-source_modules = [
-    "kognita.ingest.chunker",
-    "kognita.ingest.locator",
-    "kognita.ingest.sections",
-    "kognita.ingest.tree",
-]
-forbidden_modules = [
-    "docling",
-    "docling_core",
-    "docling_parse",
-    "docling_ibm_models",
-]
-
 # Framework SDKs are imported only by the adapter that owns them, and only
 # inside the method that needs the type. The Hermes adapter does not import
 # Hermes: Hermes calls the hook. `import kognita` never reaches a framework.
@@ -349,7 +314,6 @@ forbidden_modules = [
     "kognita.governance",
     "kognita.models",
     "kognita.evidence",
-    "kognita.retrieval",
     "kognita.egress",
     "kognita.adapters",
     "kognita.testing",
@@ -376,7 +340,7 @@ ignore_imports = ["kognita.signing -> cryptography"]
 name = "Record class retention cannot reach optional dependencies"
 type = "forbidden"
 source_modules = ["kognita.retention", "kognita.models"]
-forbidden_modules = ["cryptography", "psycopg", "kognita.adapters", "kognita.ingest"]
+forbidden_modules = ["cryptography", "psycopg", "kognita.adapters"]
 ignore_imports = ["kognita.signing -> cryptography"]
 
 

@@ -21,10 +21,11 @@ from kognita import (
     RuleContext,
     build_registry,
     create_all,
-    index_item,
     make_engine,
     utcnow,
 )
+from kognita.embedding import to_bytes
+from kognita.models import KnowledgeItem
 from kognita.evidence import EvidenceWriter
 from kognita.registry import approve_deployment, register
 from kognita.usecases import (
@@ -38,6 +39,15 @@ from kognita.usecases import (
     register_model_card,
     set_appetite,
 )
+
+def index_item(session, *, title, body, embedder, **fields):
+    """Store an embedded demo item in the source ledger."""
+    item = KnowledgeItem(title=title, body=body, embedding=to_bytes(embedder.embed(f"{title} {body}")),
+                         embedding_dim=embedder.dimension, embedding_model=embedder.model, **fields)
+    session.add(item)
+    session.flush()
+    return item
+
 
 # Names already used by the demo pack and the gateway tests.
 PURPOSES = (

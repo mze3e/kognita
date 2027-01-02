@@ -68,7 +68,7 @@ pip install kognita
 
 The core depends on four packages (`pydantic`, `sqlmodel`, `numpy`, `python-dotenv`) and runs with no network and no API key. Deciding whether a request is permitted should not require the machinery that answers it. `import-linter` contracts and a no-extras install test keep it that way.
 
-Optional extras add provider-backed embedders (`kognita[openai]`), a SQLite vector index (`kognita[vec]`), local embeddings (`kognita[local-embeddings]`), structured document ingestion (`kognita[docling]`), and OpenTelemetry export (`kognita[otel]`). `kognita[docling]` parses markdown, HTML and DOCX. PDF is refused until section headings can be read without torch. One extra per framework adapter: `kognita[hermes-agent]`, `kognita[openai-agents]`, `kognita[langgraph]` and `kognita[pydantic-ai]`. The core does not import those frameworks or OpenTelemetry.
+Optional extras add provider-backed embedders (`kognita[openai]`) and OpenTelemetry export (`kognita[otel]`). Framework adapters have separate extras. Use Kognos for search and document parsing; see [the migration guide](docs/scoped-ranking.md).
 
 ## What it does today
 
@@ -254,7 +254,7 @@ assert "S2-DEPLOYMENT-MODE" in [c.citation for c in evaluation.failures()]
 
 **The MCP proxy.** `kognita serve --mcp --root-config config.json` fronts the MCP servers named in that file. The file also names the policy pack, the evidence database, and the default actor context. Every call becomes an envelope and is authorized with `run_governed()`. The backend is contacted only when the call is released: an allow, or a human approval that already has a live grant. A denial, an escalation, and an ungranted human approval return the outcome and the citations. If the evidence store cannot record the call, the proxy refuses it and does not forward. It has no degraded mode.
 
-**Flagship demo.** `kognita scaffold --template governed-agent` creates a small app and a SQLite policy and evidence store.
+**Flagship demo.** `kognita scaffold --template governed-agent` creates a small app and a SQLite policy and evidence store. The default demo requires Kognos 0.2.1 installed in the same environment; see the [demo setup](examples/governed-agent/README.md).
 
 **Conformance.** The [conformance kit](#conformance) asserts that a domain pack's rules are decided fail-closed, cited, and evidenced.
 
@@ -941,7 +941,7 @@ Planned [regulatory evidence extensions](docs/ROADMAP.md#regulatory-evidence-ext
 
 The 1.0 RC1 roadmap milestone proposes an RBI-RAAI evidence profile for India's voluntary 10 December 2026 financial-sector AI guidance, reusing existing controls and external evidence boundaries rather than adding default runtime restrictions. It also proposes [customer recourse acceptance cases](docs/ontology/pwm/examples/ai-recourse-acceptance.md) using existing PWM complaint records and independently verified case disposition.
 
-Proposed [1.0 RC2 — Accountability Chain](docs/ROADMAP.md#10-rc2-accountability-chain-proposed) extends the existing planned RC1 with evidence-backed multi-party responsibility, material-change reassessment, cross-organization authority→action→outcome→remediation linkage and jurisdictional risk/role overlays. It draws on India's 24 December 2026 MeitY consultation; China's draft AI Law and US S. 6088 remain watch items, with infrastructure attestations conditional on verified applicability. No legal determination, default runtime mandate or version bump is implied.
+Proposed [1.0 RC2 - Accountability Chain](docs/ROADMAP.md#10-rc2-accountability-chain-proposed) extends the existing planned RC1 with evidence-backed multi-party responsibility, material-change reassessment, cross-organization authority→action→outcome→remediation linkage and jurisdictional risk/role overlays. It draws on India's 24 December 2026 MeitY consultation; China's draft AI Law and US S. 6088 remain watch items, with infrastructure attestations conditional on verified applicability. No legal determination, default runtime mandate or version bump is implied.
 
 The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md). How it maps to bank control frameworks for agentic AI is in [docs/control-frameworks.md](docs/control-frameworks.md), which consolidates a 40-domain bank-grade framework and a 70-control wealth management framework, plus the EVOLVE framework's learning loop, institutional memory, and a verified post-October-2026 regulatory/supervisory delta covering FSB, HKMA, FCA, SEC, OCC, ICO, MAS and relevant cyber/technology-transfer developments.
 

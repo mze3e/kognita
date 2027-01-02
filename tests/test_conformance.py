@@ -32,7 +32,9 @@ def _seed(session):
 
 @pytest.fixture
 def harness():
-    return Harness(pack=dp.DemoPack(), purposes=dp.PURPOSES, seed=_seed)
+    from kognita.embedding import HashingEmbedder
+    from kognita_kognos.ranking import KognosRanking
+    return Harness(pack=dp.DemoPack(), purposes=dp.PURPOSES, seed=_seed, embedder=KognosRanking(HashingEmbedder()))
 
 
 # ── PDP shapes (ported from engine.test.ts) ──────────────────────────────────
@@ -42,7 +44,7 @@ def test_flagship_two_regimes_deny_one_request(harness):
     """The flagship: two independent regimes each fail the same request.
 
     Ported from "denies the tri-jurisdiction case". The point is not that one
-    rule fired but that *both* did and neither was masked by the other — a
+    rule fired but that *both* did and neither was masked by the other - a
     decision is the conjunction of every engaged regime, not the first hit.
     """
     envelope = dp.envelope(
@@ -66,7 +68,7 @@ def test_flagship_two_regimes_deny_one_request(harness):
 def test_control_case_allows(harness):
     """The control: same tool, unengaged regimes, permitted.
 
-    Without this the DENY above proves nothing — a decision point that refuses
+    Without this the DENY above proves nothing - a decision point that refuses
     everything is trivially "safe" and entirely useless.
     """
     envelope = dp.envelope(
@@ -161,7 +163,7 @@ def test_attributes_recorded_on_every_decision(harness):
 
 @pytest.fixture
 def indexed(harness):
-    from kognita.retrieval import index_item
+    from search_fixtures import index_item
     from kognita.vocabulary import Classification
 
     with harness.session() as session:
@@ -182,7 +184,7 @@ def indexed(harness):
 
 def test_restricted_items_never_reach_a_non_admin(indexed):
     """Whatever the query, C3 must not surface below the ceiling."""
-    from kognita.retrieval import retrieve
+    from search_fixtures import retrieve
 
     with indexed.session() as session:
         results = retrieve(
@@ -196,8 +198,8 @@ def test_restricted_items_never_reach_a_non_admin(indexed):
 
 
 def test_the_same_item_reaches_an_admin(indexed):
-    """The ceiling is the only thing excluding it — not relevance."""
-    from kognita.retrieval import retrieve
+    """The ceiling is the only thing excluding it - not relevance."""
+    from search_fixtures import retrieve
 
     with indexed.session() as session:
         results = retrieve(
@@ -212,7 +214,7 @@ def test_the_same_item_reaches_an_admin(indexed):
 
 def test_zone_partition_is_enforced(indexed):
     """An AE-scoped document is invisible from SG even to an admin."""
-    from kognita.retrieval import retrieve
+    from search_fixtures import retrieve
 
     with indexed.session() as session:
         results = retrieve(
@@ -231,7 +233,7 @@ def test_entitlement_filtering_precedes_scoring(indexed):
     Filtering after ranking would mean the ranking had seen the item, and a
     top-k that silently drops entries leaks the fact that they exist.
     """
-    from kognita.retrieval import entitled_items, retrieve
+    from search_fixtures import entitled_items, retrieve
     from kognita.vocabulary import Classification
 
     with indexed.session() as session:
@@ -271,22 +273,11 @@ def test_embedding_sanity(harness):
     assert len(a) == 256
 
 
-def test_lexical_overlap_rewards_shared_terms():
-    from kognita.embedding import lexical_overlap
-
-    high = lexical_overlap("genomic linkage set", "genomic linkage set keys registry")
-    low = lexical_overlap("genomic linkage set", "ledger reconciliation fee")
-    assert high > low
-
-
-# ── Broker shapes (ported from broker.test.ts) ───────────────────────────────
-
-
 def test_question_mentioning_subjects_stays_on_the_knowledge_route(indexed):
     """Routing is by scope, never by wording.
 
     Ported directly. Keyword routing would let a knowledge question that merely
-    says "subjects" authorize subject-profile access — the exact confusion the
+    says "subjects" authorize subject-profile access - the exact confusion the
     envelope exists to prevent.
     """
     from kognita.broker import KNOWLEDGE, ask

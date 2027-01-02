@@ -5,7 +5,6 @@ from pathlib import Path
 import app
 from run_demo import DB, _authenticated_envelope
 from kognita import EvidenceWriter, HashingEmbedder, Outcome, ask, make_engine, session_scope
-from kognita.ingest import ingest
 from kognita.tools import Run
 from kognita_kognos.ranking import SearchSample, SnapshotRanking, parse_passages, prepare_snapshot
 
@@ -24,8 +23,20 @@ def main():
     try:
         with session_scope(engine) as session:
             if args.action == "import-example":
-                items = ingest(session, DB.with_name("study.md"), zones=[app.SITE],
-                               embedder=model, parser=parse_passages)
+                path = DB.with_name("study.md")
+                passages = parse_passages(path, document=path.name)
+                if not passages:
+                    parser.error("No study sections found")
+                items = []
+                for passage in passages:
+                    locator = passage.locator
+                    start, end = locator.charspan if locator.charspan else (None, None)
+                    items.append(app.index_item(
+                        session, title=locator.section_path[-1] if locator.section_path else path.name,
+                        body=passage.text, zones=[app.SITE], embedder=model,
+                        classification=app.Classification.C3, document_ref=locator.document,
+                        section_path=list(locator.section_path), char_start=start, char_end=end,
+                        source_label=locator.as_source_label(), page=locator.page))
                 print("Imported", len(items), "study sections")
                 return 0
             if args.action == "build":

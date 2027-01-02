@@ -1,4 +1,4 @@
-"""``kognita`` — operational commands for a governed store.
+"""``kognita`` - operational commands for a governed store.
 
 Deliberately small. This is not an application; it is the handful of things an
 operator needs when the application is not running: what is installed, is the
@@ -98,29 +98,6 @@ def _probe(module: str, distribution: str | None = None) -> str:
         return "installed"
 
 
-def _vector_backend() -> str:
-    """Which vector index this machine can actually run.
-
-    ``enable_load_extension`` is compiled out of many stock Python builds, so
-    reporting "sqlite-vec is installed" would be misleading — what matters is
-    whether it loads here.
-    """
-    try:
-        import sqlite3
-
-        import sqlite_vec  # noqa: F401
-    except ImportError:
-        return "numpy (sqlite-vec not installed)"
-    try:
-        conn = sqlite3.connect(":memory:")
-        conn.enable_load_extension(True)
-        sqlite_vec.load(conn)
-        conn.close()
-        return "sqlite-vec available (numpy is still the default)"
-    except Exception:
-        return "numpy (sqlite-vec installed but this Python cannot load extensions)"
-
-
 def cmd_doctor(args: argparse.Namespace) -> int:
     """Report what is installed and usable on this machine."""
     from kognita import __version__
@@ -134,8 +111,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     print("optional extras")
     for label, module, distribution in (
         ("openai", "openai", "openai"),
-        ("vec", "sqlite_vec", "sqlite-vec"),
-        ("docling", "docling", "docling"),
         ("hermes-agent", "hermes_cli", "hermes-agent"),
         ("openai-agents", "agents", "openai-agents"),
         ("langgraph", "langgraph", "langgraph"),
@@ -144,7 +119,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     ):
         print(f"  {label:<22} {_probe(module, distribution)}")
     print()
-    print(f"vector backend           {_vector_backend()}")
 
     if args.db:
         print()
@@ -154,7 +128,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 count = verify_chain(session)
                 print(f"evidence chain           intact, {count} events")
             except ChainBreak as exc:
-                print(f"evidence chain           BROKEN — {exc}")
+                print(f"evidence chain           BROKEN - {exc}")
                 return 1
     return 0
 
@@ -744,7 +718,7 @@ def cmd_usecase_show(args: argparse.Namespace) -> int:
         entry = show_usecase(session, args.usecase_id)
     if entry is None:
         print(
-            f"Use-case register — '{args.usecase_id}' is not registered",
+            f"Use-case register - '{args.usecase_id}' is not registered",
             file=sys.stderr,
         )
         return 2
@@ -1882,7 +1856,7 @@ def _cmd_provider(args):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kognita",
-        description="Prove an AI answer was permitted — and evidence it.",
+        description="Prove an AI answer was permitted - and evidence it.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     from kognita.assurance.cli import add_parser as add_assurance_parser

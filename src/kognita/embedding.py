@@ -2,7 +2,7 @@
 
 :class:`HashingEmbedder` is the default and is not a placeholder. It is
 deterministic, needs no model, no network and no API key, and produces the same
-vector on every machine — which makes it the right fixture for a conformance
+vector on every machine - which makes it the right fixture for a conformance
 suite and a reasonable offline default for small corpora. A real embedder is a
 configuration swap, not a rewrite: both satisfy
 :class:`kognita.protocols.Embedder`.
@@ -17,26 +17,13 @@ from typing import Iterable
 
 import numpy as np
 
-#: Matches the tokenization used for both embedding and lexical overlap.
+#: Matches the tokenization used for embedding.
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
 def tokenize(text: str) -> list[str]:
     """Lowercase alphanumeric tokens of length two or more."""
     return [t for t in _TOKEN_RE.findall(text.lower()) if len(t) > 1]
-
-
-def lexical_overlap(query: str, text: str) -> float:
-    """Share of the query's distinct tokens that appear in ``text``.
-
-    Complements the semantic score in hybrid retrieval: it rewards exact term
-    matches that a low-dimensional embedding blurs together.
-    """
-    q = set(tokenize(query))
-    if not q:
-        return 0.0
-    t = set(tokenize(text))
-    return len(q & t) / len(q)
 
 
 class HashingEmbedder:
@@ -103,7 +90,6 @@ def from_bytes(blob: bytes) -> list[float]:
 __all__ = [
     "HashingEmbedder",
     "tokenize",
-    "lexical_overlap",
     "cosine",
     "to_bytes",
     "from_bytes",

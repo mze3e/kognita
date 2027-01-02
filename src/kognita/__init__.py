@@ -1,8 +1,8 @@
-"""Kognita — prove an AI answer was permitted, and evidence it.
+"""Kognita - prove an AI answer was permitted, and evidence it.
 
-``kognita`` **is** the governed decision engine. Everything exported here —
+``kognita`` **is** the governed decision engine. Everything exported here -
 envelopes, a deterministic policy decision point, entitlement-filtered
-retrieval, an egress guard, a hash-chained evidence plane — installs and runs on
+retrieval, an egress guard, a hash-chained evidence plane - installs and runs on
 four dependencies, with no LLM, no database server and no network::
 
     from kognita import Envelope, decide, load_snapshot
@@ -20,10 +20,8 @@ Optional subpackages sit alongside, reached by their own names so that reading
 an import tells you what a call will actually load:
 
 ``kognita.adapters``
-    Provider-backed embedders and clients — ``pip install kognita[openai]``.
+    Provider-backed embedders and clients - ``pip install kognita[openai]``.
 
-``kognita.ingest``
-    Structured document ingestion — ``pip install kognita[docling]``.
     The decision engine does not import it, and neither does ``import kognita``.
 
 ``kognita.testing``
@@ -91,7 +89,7 @@ from kognita.egress import (
     NullRedactor,
     PatternRedactor,
 )
-from kognita.embedding import HashingEmbedder, cosine, lexical_overlap
+from kognita.embedding import HashingEmbedder, cosine
 from kognita.envelope import Check, Envelope, Evaluation, RuleContext, envelope_hash
 from kognita.evaluation import (
     EvaluationResult,
@@ -157,12 +155,11 @@ from kognita.sensitive import (
     raise_vulnerability_flag, change_treatment,
 )
 from kognita.retention import RetentionStore
-from kognita.retrieval import Retrieved, index_item, reindex, retrieve
+from kognita._passages import Retrieved
 from kognita.rules import CORE_RULES, build_registry, rule
 from kognita.gateway import ClientConfiguration, Gateway, GatewayResponse
 from kognita.mcp import McpProxy, McpResponse
 from kognita.tools import Run, ToolRegistry, ToolRun, continue_run, run_governed
-from kognita.vectors import NumpyVectorIndex, SqliteVecIndex, default_index
 from kognita.vocabulary import (
     ActorType,
     ApprovalStatus,
@@ -292,16 +289,9 @@ __all__ = [
     "apply_proposal_tool",
     "ApprovalError",
     # retrieval
-    "retrieve",
-    "index_item",
-    "reindex",
     "Retrieved",
     "HashingEmbedder",
     "cosine",
-    "lexical_overlap",
-    "NumpyVectorIndex",
-    "SqliteVecIndex",
-    "default_index",
     # egress
     "EgressGuard",
     "EgressPolicy",

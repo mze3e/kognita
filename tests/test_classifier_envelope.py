@@ -22,6 +22,7 @@ from sqlmodel import select
 from fixtures import demo_pack as dp
 
 from kognita.broker import ask
+from kognita_kognos.ranking import KognosRanking
 from kognita.canonical import canonical_json, hash_text
 from kognita.classify import (
     FLOOR_CONFIDENCE,
@@ -475,7 +476,7 @@ def test_ask_classifies_the_question_and_replays_the_label(harness, monkeypatch)
             question,
             envelope,
             pack=harness.pack,
-            embedder=harness.embedder,
+            embedder=KognosRanking(harness.embedder),
             evidence=harness.evidence,
             purposes=dp.PURPOSES,
             as_of=harness.now,

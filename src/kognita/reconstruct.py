@@ -41,7 +41,7 @@ from kognita.models import (
     as_utc,
     policy_content_hash,
 )
-from kognita.retrieval import item_content_hash
+from kognita.canonical import item_content_hash
 from kognita.vocabulary import EventType
 
 #: Machine-readable marker. Not a status enum and not a sentence.

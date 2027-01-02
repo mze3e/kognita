@@ -35,7 +35,7 @@ from fixtures.agents import register
 from kognita.replay import replay_decision
 from kognita.reconstruct import QUESTIONS, reconstruct, render_reconstruction
 from kognita.retention import RetentionStore
-from kognita.retrieval import index_item, item_content_hash, retrieve
+from search_fixtures import index_item, item_content_hash, retrieve
 from kognita.tools import ToolRegistry
 from kognita.vocabulary import ActorType, Classification, EventType
 from kognita.testing.harness import FROZEN_NOW, Harness
@@ -280,7 +280,7 @@ def test_reconstruct_does_not_rerun_classifier_model_or_tools(harness, monkeypat
         monkeypatch.setattr("kognita.classify.classifier_record", _boom)
         monkeypatch.setattr("kognita.replay.replay_decision", _boom)
         monkeypatch.setattr("kognita.tools.run_governed", _boom)
-        monkeypatch.setattr("kognita.retrieval.retrieve", _boom)
+        monkeypatch.setattr("kognita._passages.retrieve", _boom)
         report = reconstruct(session, evaluation.request_id)
     assert len(report["questions"]) == 10
 

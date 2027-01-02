@@ -1,7 +1,7 @@
 """Explicit local bridge for corpora indexed before the Kognos cutover."""
 from dataclasses import dataclass
 
-from kognita.protocols import Embedder, VectorIndex
+from kognita.protocols import Embedder
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,21 @@ class KognosRanking:
 
     scorer_name = "kognos.hybrid"
 
+    def passage_snippet(self, query, body):
+        """Choose the earliest paragraph with the greatest lexical overlap."""
+        import math
+        import re
+        from kognos.ranking import score_passages
+
+        paragraphs = [part.strip() for part in re.split(r"\n\s*\n", body) if part.strip()]
+        if len(paragraphs) <= 1:
+            return paragraphs[0] if paragraphs else body.strip()
+        scores = score_passages(query, [], (("", part, None) for part in paragraphs))
+        if len(scores) != len(paragraphs) or any(
+                type(score) not in (int, float) or not math.isfinite(score) for score in scores):
+            raise ValueError("Invalid paragraph scores")
+        return paragraphs[max(range(len(paragraphs)), key=lambda index: scores[index])]
+
     def score_authorized_passages(self, query, vector, passages):
         from kognos.ranking import score_passages
         rows = list(passages)
@@ -38,17 +53,14 @@ class KognosRanking:
 
 def parse_passages(path, *, document):
     """Adapt Kognos source coordinates before Kognita classifies any text."""
-    from dataclasses import asdict
     from kognita.exceptions import KognitaError
-    from kognita.ingest import Passage, SectionLocator
     from kognos.documents import DocumentError, parse_document
 
     try:
         sections = parse_document(path, document=document)
     except DocumentError as exc:
         raise KognitaError("Kognos could not verify document sections") from exc
-    return [Passage(item.text, SectionLocator(**asdict(item.locator)), item.level, item.document_context)
-            for item in sections]
+    return sections
 
 
 @dataclass(frozen=True)
@@ -98,29 +110,35 @@ def export_snapshot(session, destination, *, embedder):
     return store.build(rows())
 
 
-def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=None, use_case="",
-                 top_k=None, min_score=None, reference_index: VectorIndex | None = None):
-    """Compare the existing consumer's ordered results offline for one serving scope.
 
-    Run on a stationary copy with the same deterministic local embedder.
-    Return only counts. A mismatch stops the check at its one-based position.
-    """
-    from kognita.retrieval import retrieve
+@dataclass(frozen=True)
+class SearchSample:
+    """A serving scope for validating a snapshot before publication."""
+    zone: str
+    queries: tuple[str, ...]
+    ceiling: object = None
+    use_case: str = ""
+    top_k: int | None = None
+    min_score: float | None = None
+
+
+def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=None,
+                 use_case="", top_k=None, min_score=None):
+    """Compare a snapshot with the live Kognos scorer for authorized passages."""
+    from kognita._passages import retrieve
 
     if isinstance(queries, (str, bytes)):
         raise ValueError("Expected a collection of queries")
     counts = []
-    for number, query in enumerate(queries, start=1):
+    for number, query in enumerate(queries, 1):
         if not isinstance(query, str) or not query.strip():
             raise ValueError(f"Invalid parity query {number}")
         scope = dict(zone=zone, ceiling=ceiling, use_case=use_case)
         if top_k is not None:
-            scope["top_k"] = top_k
+            scope['top_k'] = top_k
         if min_score is not None:
-            scope["min_score"] = min_score
-        # An explicit index overrides the embedder's scorer. Use it only on
-        # the reference side so the candidate always reads the generation.
-        expected = retrieve(session, query, embedder=reader.embedder, index=reference_index, **scope)
+            scope['min_score'] = min_score
+        expected = retrieve(session, query, embedder=KognosRanking(reader.embedder), **scope)
         actual = retrieve(session, query, embedder=reader, **scope)
         if expected != actual:
             raise ValueError(f"Retrieval mismatch at query {number}")
@@ -130,41 +148,23 @@ def check_parity(session, reader: SnapshotRanking, queries, *, zone, ceiling=Non
     return tuple(counts)
 
 
-@dataclass(frozen=True)
-class SearchSample:
-    """An offline rehearsal for a serving scope and its retrieval settings."""
-    zone: str
-    queries: tuple[str, ...]
-    ceiling: object = None
-    use_case: str = ""
-    top_k: int | None = None
-    min_score: float | None = None
-    reference_index: VectorIndex | None = None
-
-
 def prepare_snapshot(session, destination, *, embedder, samples):
-    """Expose a new generation only after every supplied scope passes parity.
-
-    Use a stationary offline corpus and a deterministic, local base embedder.
-    The caller owns selection and retirement of generations.
-    """
+    """Publish a snapshot only after it matches Kognos for the supplied scopes."""
     import os
     from pathlib import Path
     from tempfile import TemporaryDirectory
 
-    if callable(getattr(embedder, "score_authorized_passages", None)):
-        raise ValueError("Compare against the original embedder")
     scopes = tuple(samples)
     if not scopes:
         raise ValueError("Provide at least one serving scope")
     target = Path(destination).absolute()
     with TemporaryDirectory(dir=target.parent) as work:
-        staged = Path(work) / "candidate.sqlite"
+        staged = Path(work) / 'candidate.sqlite'
         export_snapshot(session, staged, embedder=embedder)
         reader = SnapshotRanking(embedder, str(staged))
         for scope in scopes:
-            check_parity(session, reader, scope.queries, zone=scope.zone, ceiling=scope.ceiling,
-                         use_case=scope.use_case, top_k=scope.top_k, min_score=scope.min_score,
-                         reference_index=scope.reference_index)
+            check_parity(session, reader, scope.queries, zone=scope.zone,
+                         ceiling=scope.ceiling, use_case=scope.use_case,
+                         top_k=scope.top_k, min_score=scope.min_score)
         os.link(staged, target)
     return SnapshotRanking(embedder, str(target))
