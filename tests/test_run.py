@@ -19,7 +19,7 @@ from kognita.broker import ask
 from kognita.canonical import canonical_hash
 from kognita.evidence import verify_chain
 from kognita.models import Continuation, EvidenceEvent, GovernanceDecision, Policy, RunRecord
-from kognita.retrieval import index_item
+from search_fixtures import index_item
 from kognita.tools import Run, ToolRegistry, continue_run, run_governed
 from kognita.vocabulary import Classification, EventType, Outcome
 from kognita.testing.harness import FROZEN_NOW, Harness
@@ -50,7 +50,7 @@ def _registry(classification: Classification = Classification.C2) -> tuple[ToolR
     @registry.tool("draft_publication", classification=classification)
     def _draft(envelope, evaluation, session):
         executed.append("draft")
-        return {"status": "DRAFT — not for release"}
+        return {"status": "DRAFT - not for release"}
 
     return registry, executed
 
@@ -363,7 +363,7 @@ def test_continue_run_executes_only_after_grant(harness):
         )
 
     assert executed == ["draft"]
-    assert resumed.data == {"status": "DRAFT — not for release"}
+    assert resumed.data == {"status": "DRAFT - not for release"}
     assert actions.index("REQUESTED") < actions.index("APPROVED") < actions.index("RESUMED")
     assert "rechecked" not in resumed_event.payload
     assert resumed_event.payload["executed"] is True
@@ -496,6 +496,8 @@ def test_denied_approval_does_not_execute(harness):
 
 def test_continue_run_retrieves_only_after_grant(harness):
     """A held question retrieves on resume, and not before the grant."""
+    from kognita_kognos.ranking import KognosRanking
+
     envelope = _hold_envelope()
     run = Run()
     question = "What does the ethics board require before release?"
@@ -534,7 +536,7 @@ def test_continue_run_retrieves_only_after_grant(harness):
             {run.approvals_pending[0]: False},
             approver_name="reviewer",
             evidence=harness.evidence,
-            embedder=harness.embedder,
+            embedder=KognosRanking(harness.embedder),
             now=harness.now,
         )
         session.commit()
@@ -569,7 +571,7 @@ def test_continue_run_retrieves_only_after_grant(harness):
             {run.approvals_pending[0]: True},
             approver_name="Jane Approver",
             evidence=harness.evidence,
-            embedder=harness.embedder,
+            embedder=KognosRanking(harness.embedder),
             now=harness.now,
         )
         session.commit()
@@ -745,7 +747,7 @@ def test_retrieval_excludes_a_revoked_source_the_request_never_named(harness):
     """Revoking a source removes it from the candidates, not only from named requests."""
     from kognita.models import Agent
     from fixtures.agents import register
-    from kognita.retrieval import retrieve
+    from search_fixtures import retrieve
     from kognita.revocation import revoke
 
     question = "What does the ethics board require before release?"
@@ -904,7 +906,7 @@ def test_resume_skips_a_new_prohibition_the_pack_scopes_to_another_dataset(harne
     assert held.outcome is Outcome.HUMAN_APPROVAL
     assert fresh.evaluation.outcome is Outcome.HUMAN_APPROVAL
     assert executed == ["draft"]
-    assert resumed.data == {"status": "DRAFT — not for release"}
+    assert resumed.data == {"status": "DRAFT - not for release"}
     assert event.payload["executed"] is True
     assert "rechecked" not in event.payload
 

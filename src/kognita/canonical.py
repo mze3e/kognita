@@ -47,6 +47,11 @@ def canonical_hash(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
+def item_content_hash(item: Any) -> str:
+    """Hash the title and body recorded for a pinned knowledge item."""
+    return canonical_hash({"title": item.title, "body": item.body})
+
+
 def hash_text(text: str) -> str:
     """SHA-256 of a string, for content addressing."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()

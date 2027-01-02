@@ -7,7 +7,7 @@ from conftest import NOW
 from kognita.broker import ask, _resume_retrieval
 from kognita.embedding import HashingEmbedder
 from kognita.models import RunRecord
-from kognita.retrieval import index_item
+from search_fixtures import index_item
 from kognita.tools import Run
 from kognita.vocabulary import Classification, Outcome
 from test_fleet_s6b import _family, _child, _env
@@ -25,10 +25,14 @@ def _index(session):
     index_item(session, title='meeting notes', body='meeting notes confidential fragment',
                embedder=embedder, kind='note', classification=Classification.C1,
                zones=['SG'], source_label='private-source')
-    return embedder
+    from kognita_kognos.ranking import KognosRanking
+    return KognosRanking(embedder)
 
 
 def _ask(session, evidence, env, run, embedder):
+    from kognita_kognos.ranking import KognosRanking
+    if not callable(getattr(embedder, 'score_authorized_passages', None)):
+        embedder = KognosRanking(embedder)
     return ask(session, 'meeting notes', env, pack=_Pack(), embedder=embedder,
                evidence=evidence, purposes=['READ'], run=run, now=NOW, as_of=NOW)
 

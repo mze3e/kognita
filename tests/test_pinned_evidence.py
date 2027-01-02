@@ -25,7 +25,7 @@ from fixtures.agents import register
 from test_gateway import _live
 from kognita.replay import replay_decision
 from kognita.retention import RetentionStore
-from kognita.retrieval import index_item, retrieve
+from search_fixtures import index_item, retrieve
 from kognita.tools import ToolRegistry
 from kognita.vocabulary import Classification, EventType, Outcome
 from kognita.testing.harness import FROZEN_NOW, Harness

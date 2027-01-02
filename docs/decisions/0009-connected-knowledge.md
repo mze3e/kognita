@@ -1,7 +1,6 @@
 # ADR 0009. Govern connected knowledge through Kognita
 
-**Status** Proposed for review. Supersedes [ADR 0008](0008-remove-the-graph-engine.md)
-on acceptance. The graph engine and its optional dependencies remain removed.
+**Status** Accepted. Supersedes [ADR 0008](0008-remove-the-graph-engine.md). Native search modules `kognita.ingest`, `kognita.retrieval`, and `kognita.vectors` are removed; Kognos owns search and parsing.
 
 ## Decision
 
@@ -29,17 +28,19 @@ operator reconciles the ledger, vault and evidence.
 
 ## Consequences
 
+Existing search integrations must migrate to Kognos and supply a ranker or mount. Kognita retains authorization and pinned retrieval evidence.
+
 Kognita can retain sensitive material in governed checkpoints. Protect
 the checkpoint store as client data. The standards checker compares
 chain-bound submissions and legacy records. It cannot establish the
 provenance of all material copied from outside those records. Review
 source provenance before promoting any passage to a standard.
 
-The existing knowledge rows and search API are temporary. Migrate parsing
-and ranking behind the authorization boundary first. Move consumers and
-verify classification inheritance, revocation, citations, recovery and
-evidence before removing that API. Eastwind remains a separate consumer
-with its own approval and dependency constraints.
+Existing knowledge rows remain governed by Kognita, while parsing and ranking
+run in Kognos behind the authorization boundary. Consumers migrating to Kognos
+must verify classification inheritance, revocation, citations, recovery and
+evidence. Eastwind remains a separate consumer with its own approval and
+dependency constraints.
 
 ### Deployment limits under review
 

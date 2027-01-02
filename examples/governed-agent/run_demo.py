@@ -28,6 +28,8 @@ from kognita.tools import Run
 from sqlalchemy import text
 from sqlmodel import select
 
+from kognita_kognos.ranking import KognosRanking
+
 from kognita import (
     ClientConfiguration,
     EgressGuard,
@@ -105,7 +107,7 @@ def _allowed(session, pack, evidence) -> None:
         app.QUESTION,
         _authenticated_envelope(session, app.ASSIGNED_SUBJECT, evidence),
         pack=pack,
-        embedder=HashingEmbedder(),
+        embedder=KognosRanking(HashingEmbedder()),
         evidence=evidence,
         purposes=app.PURPOSES,
         run=Run(),
@@ -129,7 +131,7 @@ def _denied(session, pack, evidence) -> None:
         app.QUESTION,
         _authenticated_envelope(session, app.OTHER_SUBJECT, evidence),
         pack=pack,
-        embedder=HashingEmbedder(),
+        embedder=KognosRanking(HashingEmbedder()),
         evidence=evidence,
         purposes=app.PURPOSES,
         run=Run(),

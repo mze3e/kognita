@@ -21,7 +21,7 @@ from kognita.envelope import Check, Envelope, Evaluation
 from kognita.evidence import verify_chain
 from kognita.exceptions import ReplayMismatch
 from kognita.governance import decide, load_snapshot
-from kognita.retrieval import item_content_hash
+from kognita.canonical import item_content_hash
 from kognita.models import (
     EvidenceEvent,
     GovernanceDecision,

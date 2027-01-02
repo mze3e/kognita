@@ -5,7 +5,7 @@ import pytest
 from conftest import NOW
 from kognita.broker import ask
 from kognita.vocabulary import Classification, Outcome
-from kognita.retrieval import index_item
+from search_fixtures import index_item
 from kognita.embedding import HashingEmbedder
 from test_authority_s3 import _setup
 from test_mcp import _Pack

@@ -1,10 +1,10 @@
-"""Governed retrieval — entitlement first, scoring second.
+"""Governed retrieval - entitlement first, scoring second.
 
-The ordering is the whole design. Filtering happens in SQL *before* anything is
+The ordering is the whole design. Entitled rows are filtered in Python before anything is
 embedded or scored, so an item outside the caller's zone or above their
 classification ceiling is never compared, never ranked, and cannot surface
 through a relevance score. Filtering after retrieval would mean the ranking had
-already seen it — and a top-k that quietly drops entries is a leak of the fact
+already seen it - and a top-k that quietly drops entries is a leak of the fact
 that they exist.
 
 Every search emits a ``RETRIEVAL`` evidence event recording what was asked, how
@@ -13,20 +13,17 @@ large the entitled candidate set was, and which items came back.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Sequence
 
 from sqlmodel import Session, select
 
-from kognita.canonical import canonical_hash
-from kognita.embedding import lexical_overlap
+from kognita.canonical import item_content_hash
 from kognita.evidence import EvidenceWriter
 from kognita.models import KnowledgeItem, Revocation, as_utc, in_force, utcnow
 from kognita.retention import RetentionStore
 from kognita.protocols import Embedder
-from kognita.vectors import NumpyVectorIndex
 from kognita.vocabulary import (
     ActorType,
     Classification,
@@ -47,15 +44,6 @@ def _span(start: int | None, end: int | None) -> list[int] | None:
     if start is None or end is None:
         return None
     return [start, end]
-
-
-def item_content_hash(item: KnowledgeItem) -> str:
-    """Hash of the item text a retrieval returned.
-
-    The embedding is not part of the hash. A later edit of the title or body
-    changes it; a re-index is caught by the embedding model recorded beside it.
-    """
-    return canonical_hash({"title": item.title, "body": item.body})
 
 
 @dataclass(frozen=True)
@@ -105,7 +93,7 @@ def entitled_items(
     zone: str,
     ceiling: Classification,
 ) -> list[KnowledgeItem]:
-    """Items this caller may see at all — the candidate set, before any scoring.
+    """Items this caller may see at all - the candidate set, before any scoring.
 
     Fail-closed: an item with empty zones is not visible in any zone. An item
     with zones=['SG', 'HK'] is visible only in those zones.
@@ -138,23 +126,6 @@ def _is_revoked_source(item: KnowledgeItem, revoked: frozenset[str]) -> bool:
         names.add(str(item.id))
     names.discard("")
     return bool(names & revoked)
-
-
-def passage_snippet(body: str, query: str) -> str:
-    """The paragraph the query matched, not a fixed prefix of the body.
-
-    Paragraphs are blank-line separated. The one with the greatest share of
-    the query's tokens wins; a tie keeps the earlier paragraph. A body with
-    no blank line is one passage, returned whole.
-    """
-    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", body) if part.strip()]
-    if not paragraphs:
-        return body.strip()
-    best = min(
-        range(len(paragraphs)),
-        key=lambda index: (-lexical_overlap(query, paragraphs[index]), index),
-    )
-    return paragraphs[best]
 
 
 def _admit_retrieved(session: Session, item: KnowledgeItem, *, use_case: str,
@@ -236,41 +207,27 @@ def retrieve(
     hits: list[Retrieved] = []
     ranked: list[tuple[KnowledgeItem, float]] = []
     selected: list[tuple[KnowledgeItem, float, bool]] = []
-    scorer = getattr(embedder, "score_authorized_passages", None) if index is None else None
-    scorer_name = (getattr(embedder, "scorer_name", "custom") if callable(scorer)
-                   else getattr(index, "name", "custom") if index is not None else "numpy")
-    if candidates:
-        try:
+    scorer = getattr(embedder, "score_authorized_passages", None)
+    scorer_name = getattr(embedder, "scorer_name", "custom")
+    try:
+        if not callable(scorer) or index is not None:
+            raise ValueError("Search requires kognita_kognos.ranking.KognosRanking or SnapshotRanking, or kognita_kognos.Mount")
+        if candidates:
             query_vector = embedder.embed(query)
-            if callable(scorer):
-                # The scorer can only see the already filtered snapshot. It
-                # returns numbers, never source identities or replacement text.
-                import math
-                scores = list(scorer(query, query_vector, (
-                    (item.title, item.body, item.embedding) for item in candidates)))
-                if len(scores) != len(candidates) or any(
-                        type(value) not in (int, float) or not math.isfinite(value) for value in scores):
-                    raise ValueError("Invalid passage scores")
-            else:
-                vector_index = index if index is not None else NumpyVectorIndex()
-                scored = vector_index.search(
-                    query_vector,
-                    [(item, item.embedding) for item in candidates],
-                    top_k=len(candidates),
-                )
-                semantic_by_id = {id(item): score for item, score in scored}
-                scores = [
-                    SEMANTIC_WEIGHT * semantic_by_id.get(id(item), 0.0)
-                    + LEXICAL_WEIGHT * lexical_overlap(query, f"{item.title} {item.body}")
-                    for item in candidates
-                ]
-        except Exception:
-            if evidence is not None:
-                evidence.emit(session, correlation_id=correlation_id, event_type=EventType.RETRIEVAL,
-                    actor_type=actor_type, actor_id=actor_id, classification=Classification.C1,
-                    payload={"scorer": scorer_name, "outcome": "SCORING_FAILED", "returned_ids": [],
-                             "candidate_count": len(candidates)})
-            raise
+            import math
+            scores = list(scorer(query, query_vector, (
+                (item.title, item.body, item.embedding) for item in candidates)))
+            if len(scores) != len(candidates) or any(
+                    type(value) not in (int, float) or not math.isfinite(value) for value in scores):
+                raise ValueError("Invalid passage scores")
+    except Exception:
+        if evidence is not None:
+            evidence.emit(session, correlation_id=correlation_id, event_type=EventType.RETRIEVAL,
+                actor_type=actor_type, actor_id=actor_id, classification=Classification.C1,
+                payload={"scorer": scorer_name, "outcome": "SCORING_FAILED", "returned_ids": [],
+                         "candidate_count": len(candidates)})
+        raise
+    if candidates:
         for item, score in zip(candidates, scores):
             if score >= min_score:
                 ranked.append((item, score))
@@ -288,7 +245,7 @@ def retrieve(
             Retrieved(
                 id=item.id or 0,
                 title=item.title,
-                snippet=passage_snippet(item.body, query),
+                snippet=item.body,
                 kind=item.kind,
                 classification=Classification(item.classification),
                 source_label=item.source_label,
@@ -361,110 +318,7 @@ def retrieve(
         writer = evidence or EvidenceWriter(session.get_bind())
         _ingest(session, run, writer, external=external,
                 client_data=any(h.classification in (Classification.C2, Classification.C3) for h in hits),
-                text="\n".join(item.body for item, _ in ranked[:top_k]),
+                text="\n".join(item.body for item, _, _ in selected),
                 correlation_id=correlation_id)
     return hits
 
-
-def index_item(
-    session: Session,
-    *,
-    title: str,
-    body: str,
-    embedder: Embedder,
-    kind: str = "DOCUMENT",
-    classification: Classification = Classification.C1,
-    zones: Sequence[str] = (),
-    source_label: str = "",
-    published_at: datetime | None = None,
-    index: Any = None,
-    document_ref: str = "",
-    page: int | None = None,
-    section_path: Sequence[str] = (),
-    char_start: int | None = None,
-    char_end: int | None = None,
-    block_char_start: int | None = None,
-    block_char_end: int | None = None,
-    bbox: dict[str, Any] | None = None,
-    classification_rule: str = "",
-) -> KnowledgeItem:
-    """Embed and store one item with the attributes entitlement is decided on.
-
-    ``index``, when given, records the same embedding bytes in the vec table.
-    """
-    from kognita.embedding import to_bytes
-    from kognita.models import utcnow
-
-    vector = embedder.embed(f"{title} {body}")
-    item = KnowledgeItem(
-        title=title,
-        body=body,
-        kind=kind,
-        classification=classification,
-        classification_rule=classification_rule,
-        zones=list(zones),
-        source_label=source_label,
-        document_ref=document_ref,
-        page=page,
-        section_path=[str(part) for part in section_path],
-        char_start=char_start,
-        char_end=char_end,
-        block_char_start=block_char_start,
-        block_char_end=block_char_end,
-        bbox=bbox,
-        embedding=to_bytes(vector),
-        embedding_dim=embedder.dimension,
-        embedding_model=embedder.model,
-        published_at=published_at or utcnow(),
-    )
-    session.add(item)
-    session.flush()
-    if index is not None:
-        if item.id is None or item.embedding is None:
-            raise RuntimeError(
-                "index_item could not record the embedding in the vec index"
-            )
-        index.upsert(item.id, item.embedding)
-    return item
-
-
-def reindex(session: Session, embedder: Embedder, *, index: Any = None) -> int:
-    """Re-embed every item, e.g. after switching embedder. Returns how many.
-
-    ``index``, when given, replaces each item's vec row so the previous
-    vector does not stay in the KNN.
-    """
-    from kognita.embedding import to_bytes
-
-    items = list(session.exec(select(KnowledgeItem)).all())
-    staged: list[tuple[KnowledgeItem, bytes]] = []
-    for item in items:
-        staged.append((item, to_bytes(embedder.embed(f"{item.title} {item.body}"))))
-    if index is not None and staged:
-        dimension = len(staged[0][1]) // 4
-        current = index.vector_dimension()
-        if current is not None and current != dimension:
-            index.reset()
-    for item, blob in staged:
-        item.embedding = blob
-        item.embedding_dim = embedder.dimension
-        item.embedding_model = embedder.model
-        session.add(item)
-        if index is not None and item.id is not None:
-            index.upsert(item.id, blob)
-    session.flush()
-    return len(staged)
-
-
-__all__ = [
-    "Retrieved",
-    "retrieve",
-    "index_item",
-    "reindex",
-    "entitled_items",
-    "ceiling_for",
-    "item_content_hash",
-    "passage_snippet",
-    "MIN_SCORE",
-    "TOP_K",
-]

@@ -15,8 +15,18 @@ jobs:
       matrix:
         python-version: ["3.12"]
 
+    defaults:
+      run:
+        working-directory: kognita
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: kognita
+      - uses: actions/checkout@v4
+        with:
+          repository: mze3e/kognos
+          ref: f1a90a77581b570ba489783a784e75813a77b905
+          path: kognos
 
       - name: Install uv
         uses: astral-sh/setup-uv@v3
@@ -26,8 +36,15 @@ jobs:
       - name: Set up Python ${{ matrix.python-version }}
         run: uv python install ${{ matrix.python-version }}
 
+      - name: Verify core-only import
+        run: |
+          uv sync --no-dev
+          .venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('kognos') is None; import kognita"
+
       - name: Install dependencies
-        run: uv sync --extra dev --extra vec --extra signing --extra postgres
+        run: |
+          uv sync --extra dev --extra signing --extra postgres
+          uv pip install --no-deps ../kognos
 
       - uses: actions/setup-node@v4
         with:
@@ -36,13 +53,13 @@ jobs:
       - run: npm run build --prefix verify-ts
 
       - name: Run tests
-        run: uv run pytest -v
+        run: .venv/bin/python -m pytest -v
 
       - name: R1 backup restore drill
-        run: uv run pytest -q tests/test_backup.py
+        run: .venv/bin/python -m pytest -q tests/test_backup.py
 
       - name: Check import layering
-        run: uv run import-linter lint
+        run: .venv/bin/import-linter lint
 
   pwm:
     name: PWM ontology
@@ -149,7 +166,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v3
       - run: uv python install 3.12
-      - run: uv sync --extra dev --extra vec --extra signing --extra postgres
+      - run: uv sync --extra dev --extra signing --extra postgres
       - run: uv run pytest -q tests/test_postgres.py
 
   verify-ts:
@@ -189,7 +206,7 @@ jobs:
       - working-directory: kognita
         run: |
           uv python install 3.12
-          uv sync --frozen --python 3.12 --extra dev --extra signing --extra vec
+          uv sync --frozen --python 3.12 --extra dev --extra signing
           uv build
           uv pip install --no-deps ../kognos
           uv pip install --reinstall --no-deps dist/*.whl

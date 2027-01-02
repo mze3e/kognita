@@ -29,7 +29,7 @@ jobs:
       - working-directory: kognita
         run: |
           uv python install 3.12
-          uv sync --frozen --python 3.12 --extra dev --extra signing --extra vec
+          uv sync --frozen --python 3.12 --extra dev --extra signing
           uv build
           uv pip install --no-deps ../kognos
           uv pip install --reinstall --no-deps dist/*.whl

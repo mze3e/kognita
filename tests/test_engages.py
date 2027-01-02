@@ -18,6 +18,7 @@ from fixtures import governance_pack as bp
 from fixtures import demo_pack as dp
 
 from kognita.broker import ask
+from kognita_kognos.ranking import KognosRanking
 from kognita.envelope import Envelope
 from kognita.models import Policy
 from kognita.protocols import DomainPack
@@ -111,7 +112,7 @@ def _evaluation(path: str, harness: Harness):
             "record status",
             envelope,
             pack=harness.pack,
-            embedder=harness.embedder,
+            embedder=KognosRanking(harness.embedder),
             evidence=harness.evidence,
             purposes=harness.purposes,
             as_of=harness.now,

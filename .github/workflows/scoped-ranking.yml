@@ -14,14 +14,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mze3e/kognos
-          ref: 9dab8684e5dce83074dc59fc6909c22956baeb1e
+          ref: f1a90a77581b570ba489783a784e75813a77b905
           path: kognos
       - uses: astral-sh/setup-uv@v6
       - working-directory: kognita
         run: |
           uv python install 3.12
-          uv sync --frozen --python 3.12 --extra dev --extra signing --extra docling
+          uv sync --frozen --python 3.12 --extra dev --extra signing
           uv pip install --no-deps ../kognos
-          .venv/bin/python -c 'import docling, kognos.ranking'
-          .venv/bin/python -m pytest -q tests/test_consumer_cutover.py tests/test_search_snapshot.py tests/test_scoped_ranking.py tests/test_ingest.py tests/test_broker_r3.py tests/test_run_binding_broker.py tests/test_resumed_release_controls.py
+          .venv/bin/python -c 'import kognos.ranking'
+          .venv/bin/python -m pytest -q tests/test_consumer_cutover.py tests/test_search_snapshot.py tests/test_scoped_ranking.py tests/test_broker_r3.py tests/test_run_binding_broker.py tests/test_resumed_release_controls.py
           .venv/bin/import-linter lint

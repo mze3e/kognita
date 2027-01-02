@@ -47,7 +47,7 @@ from kognita.outcomes import OutcomeError
 from kognita.policy import parse_rule
 from kognita.reconstruct import QUESTIONS, reconstruct, render_reconstruction
 from kognita.registry import get as get_agent
-from kognita.retrieval import index_item, retrieve
+from search_fixtures import index_item, retrieve
 from kognita.review import (
     CITE_HOLD,
     confirm_review,

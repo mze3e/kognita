@@ -20,7 +20,7 @@ from kognita.communication import send_client_communication
 from kognita.embedding import HashingEmbedder
 from kognita.evidence import EvidenceWriter
 from kognita.models import EvidenceEvent, UseCase
-from kognita.retrieval import index_item, retrieve
+from search_fixtures import index_item, retrieve
 from kognita.sources import Source, register_source
 from kognita.tools import ToolRegistry, run_governed
 from kognita.vocabulary import Classification, EventType, Outcome, StaleAction

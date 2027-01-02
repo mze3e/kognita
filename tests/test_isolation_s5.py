@@ -205,7 +205,7 @@ def test_additive_nullable_run_migration_preserves_existing_row(tmp_path):
 
 def test_document_retrieval_marks_external_and_client_data(session, evidence):
     from kognita.embedding import HashingEmbedder
-    from kognita.retrieval import index_item, retrieve
+    from search_fixtures import index_item, retrieve
     embedder = HashingEmbedder()
     index_item(session, title='client research', body='client research holdings',
                embedder=embedder, classification=Classification.C2, zones=['SG'])

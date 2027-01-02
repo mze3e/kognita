@@ -15,7 +15,7 @@ from fixtures import demo_pack as dp
 
 from kognita.embedding import HashingEmbedder, to_bytes
 from kognita.models import KnowledgeItem
-from kognita.retrieval import entitled_items, index_item, retrieve
+from search_fixtures import entitled_items, index_item, retrieve
 from kognita.vocabulary import Classification, at_or_below
 
 

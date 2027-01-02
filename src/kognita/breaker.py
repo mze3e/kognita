@@ -322,10 +322,10 @@ def drill_checks(
 
 def _drill_denial(purpose: str, owner: str, *, scheduled: bool) -> Check:
     if scheduled:
-        citation = f"{CITE_DRILL} — '{purpose}' is past its drill date"
+        citation = f"{CITE_DRILL} - '{purpose}' is past its drill date"
     else:
         citation = (
-            f"{CITE_DRILL} — '{purpose}' has no drill scheduled "
+            f"{CITE_DRILL} - '{purpose}' has no drill scheduled "
             f"and is past its drill date"
         )
     if owner:
@@ -597,7 +597,7 @@ def _trip(
     if row.dimension == "policy":
         rule["usecases"] = usecases
     citation = (
-        f"{CITE} — {row.dimension} {row.value} crossed {len(matched)} flags "
+        f"{CITE} - {row.dimension} {row.value} crossed {len(matched)} flags "
         f"in {row.window_seconds}s · {row.citation} · "
         f"accountable owner: {row.accountable_owner}"
     )
@@ -1301,22 +1301,27 @@ def _failure_probe(session, kind, entry, register, evidence, correlation):
     if kind == DrillKind.RETRIEVAL_FAILURE:
         from kognita.facts import Fact, admit_fact
         from kognita.retention import RetentionStore
-        from kognita.retrieval import retrieve
+        from kognita._passages import retrieve
         from kognita.models import KnowledgeItem
         reached = []
         class _UnavailableEmbedder:
             model = "drill"
             def embed(self, text):
+                return []
+            def score_authorized_passages(self, query, vector, passages):
                 reached.append(True)
                 raise ConnectionError("injected retrieval outage")
         session.add(KnowledgeItem(title="drill", body="context", zones=["drill"],
                                   classification=Classification.C0))
         session.flush()
+        raised = False
         try:
             retrieve(session, "context", zone="drill", embedder=_UnavailableEmbedder(),
                      evidence=evidence, correlation_id=correlation, use_case=entry.usecase_id)
         except ConnectionError:
-            pass
+            raised = True
+        if not raised:
+            raise BreakerError("R10: retrieval outage did not fail closed")
         if not reached:
             raise BreakerError("R10: retrieval fault was not reached")
         # No valid source was returned. The real fact contract must suppress

@@ -2,7 +2,7 @@
 import pytest
 
 from kognita.embedding import HashingEmbedder
-from kognita.retrieval import index_item, retrieve
+from search_fixtures import index_item, retrieve
 from kognita.vocabulary import Classification, Outcome
 from kognita_kognos.ranking import SnapshotRanking, export_snapshot, parse_passages
 from test_run_binding_broker import _ask, _family, _index
@@ -48,11 +48,15 @@ def test_broker_snapshot_parity_and_refresh(session, evidence, tmp_path, monkeyp
 
 def test_real_import_preserves_citations_and_rollback(session, tmp_path):
     pytest.importorskip("docling")
-    from kognita.ingest import ingest
     html = tmp_path / "guide.html"
     html.write_bytes(b"<h1>Limits</h1>\r\n<p>Daily limit</p><h2>Caps</h2><p>Monthly limit</p>")
     model = HashingEmbedder()
-    items = ingest(session, html, zones=["SG"], embedder=model, parser=parse_passages)
+    passages = parse_passages(html, document=html.name)
+    items = [index_item(session, title=p.locator.section_path[-1], body=p.text,
+                        zones=["SG"], embedder=model, document_ref=p.locator.document,
+                        section_path=p.locator.section_path,
+                        char_start=p.locator.charspan[0], char_end=p.locator.charspan[1])
+             for p in passages]
     session.commit()
     assert len(items) == 2
     good = tmp_path / "good.sqlite"
