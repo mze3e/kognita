@@ -1,0 +1,9 @@
+name = "care-records"
+version = "1.0.0"
+purposes = ["CARE", "RESEARCH"]
+files = ["policy/consent.yaml", "policy/assignment.yaml"]
+ontology = "patient-records"
+
+[facts]
+consent_for_purpose = "boolean"
+assigned_to_patient = "boolean"

@@ -25,6 +25,7 @@ class Passage:
     text: str
     locator: SectionLocator
     level: int | None
+    document_context: tuple[str, ...] = ()
 
 
 def _parts(node: ParsedBlock, *, include_self: bool) -> list[str]:

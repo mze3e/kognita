@@ -51,6 +51,7 @@ every mode refuses.
 from __future__ import annotations
 
 import json
+import logging
 import base64 as _base64
 from weakref import WeakValueDictionary as _WeakValueDictionary
 import re
@@ -62,6 +63,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlparse
@@ -75,7 +77,7 @@ from kognita.db import session_scope
 from kognita.egress import EgressGuard
 from kognita.envelope import Check, Envelope, Evaluation, envelope_hash
 from kognita.evidence import EvidenceWriter
-from kognita.exceptions import KognitaError
+from kognita.exceptions import KognitaError, evidence_failure
 from kognita.governance import (
     classifier_derived_envelope,
     decide,
@@ -122,6 +124,9 @@ _FORWARDED_HEADERS = frozenset({"content-type", "accept"})
 # provider credential of its own is a finding (ROADMAP item 15), never a
 # header the gateway relays on its behalf.
 _CALLER_PROVIDER_KEY_HEADERS = frozenset({"authorization", "x-api-key", "api-key", "x-goog-api-key"})
+
+
+_log = logging.getLogger("kognita.gateway")
 
 
 class _EvidenceStoreUnavailable(KognitaError):
@@ -210,6 +215,7 @@ class ClientConfiguration:
     actor_location: str = ""
     agent_name: str | None = None
     system_trigger: str | None = None
+    standalone_http: bool = False
 
     def __post_init__(self) -> None:
         names = set(self.agent_names)
@@ -718,14 +724,28 @@ def _apply_usage(run: Run, *, tokens: int | None, cost_usd: float | None) -> Non
         run.cost_usd_used += cost_usd
 
 
+class _NoProviderRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+@lru_cache(maxsize=1)
+def _provider_opener() -> urllib.request.OpenerDirector:
+    # Built once, as urlopen does. Each new opener loads the CA store again.
+    return urllib.request.build_opener(_NoProviderRedirect())
+
+
 def _urllib_transport(
     method: str, url: str, headers: Mapping[str, str], body: bytes
 ) -> tuple[int, Mapping[str, str], bytes]:
     request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with _provider_opener().open(request, timeout=60) as response:
             return response.status, dict(response.headers), response.read()
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            exc.close()
+            return 502, {}, b'{"error":"provider redirect refused"}'
         raw = exc.read()
         return exc.code, dict(exc.headers), raw
     except urllib.error.URLError as exc:
@@ -749,6 +769,43 @@ def _annotate_endpoint(response: GatewayResponse, flagged: bool) -> GatewayRespo
     headers = dict(response.headers)
     headers["x-kognita-unregistered-ai-endpoint"] = "true" if flagged else "false"
     return replace(response, headers=headers)
+
+
+def _governed_reply(session, response):
+    """Only persisted gateway decisions may attest a non-streaming completion."""
+    from kognita.models import Approval, EvidenceEvent, as_utc
+    from sqlmodel import select
+
+    evaluation = response.evaluation
+    if evaluation is None or not evaluation.decision_id:
+        raise _EvidenceStoreUnavailable("no recorded model decision")
+    event_id = session.exec(select(EvidenceEvent.id).where(
+        EvidenceEvent.correlation_id == evaluation.request_id,
+        EvidenceEvent.event_type == EventType.POLICY_DECISION,
+    ).order_by(EvidenceEvent.sequence.desc()).limit(1)).first()
+    citations = list(dict.fromkeys(c.citation for c in evaluation.basis() if c.citation))
+    if not event_id or not citations:
+        raise _EvidenceStoreUnavailable("missing decision evidence")
+    refs = dict(decisionId=str(evaluation.decision_id), evidenceId=str(event_id),
+                outcome=evaluation.outcome.value, citations=citations)
+    if evaluation.approval_required:
+        approval = session.exec(select(Approval).where(
+            Approval.decision_id == evaluation.decision_id,
+            Approval.envelope_hash == evaluation.envelope_hash,
+        )).one()
+        refs.update(approvalId=str(approval.id), expiresAt=as_utc(approval.expires_at).isoformat())
+    try:
+        payload = json.loads(response.body)
+    except (ValueError, UnicodeError):
+        payload = None
+    if not isinstance(payload, dict):
+        return _json_response(502, {"error": "expected a JSON model response"})
+    # Never trust references supplied by a model provider.
+    for key in ("decisionId", "evidenceId", "approvalId", "citations"):
+        payload.pop(key, None)
+    payload["governance"] = refs
+    return replace(response, body=json.dumps(payload).encode(),
+                   headers={**response.headers, "x-kognita-governance": "required"})
 
 
 def _denied(evaluation: Evaluation) -> GatewayResponse:
@@ -984,7 +1041,13 @@ class Gateway:
                 self.wfile.write(payload)
 
             def do_GET(self) -> None:  # noqa: N802
-                self._method_not_allowed()
+                if self.path != "/health":
+                    self._method_not_allowed()
+                    return
+                # Liveness only. No provider request, inventory or keys.
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
 
             def do_PUT(self) -> None:  # noqa: N802
                 self._method_not_allowed()
@@ -1013,6 +1076,15 @@ class Gateway:
         run: Run | None = None,
     ) -> GatewayResponse:
         """Govern one request. A supplied ``session`` is left for the caller to commit."""
+        # A remote caller cannot select a legacy deployment by dropping a
+        # header. Injected sessions and runs are trusted in-process APIs.
+        incoming = _headers(headers)
+        if session is None and run is None and self.run is None:
+            if self.client.standalone_http is True:
+                if path == "/v1/runs" or "x-kognita-governance" in incoming:
+                    return _json_response(403, {"error": "standalone endpoint"})
+            elif incoming.get("delegation_id") and incoming.get("x-kognita-governance") != "required":
+                return _json_response(403, {"error": "governed run required"})
         self._flush_deferred()
         self._flush_incidents()
         failures = len(self.evidence.telemetry_failures)
@@ -1021,12 +1093,14 @@ class Gateway:
             try:
                 with session_scope(self.engine) as owned:
                     response = self._handle(owned, method, path, headers, body, run=run)
-            except _EvidenceStoreUnavailable:
+            except _EvidenceStoreUnavailable as exc:
+                _log.error("503 evidence store unavailable: %s", evidence_failure(exc))
                 response = _json_response(503, {"error": "evidence store unavailable", "rule_id": "R13"})
         else:
             try:
                 response = self._handle(session, method, path, headers, body, run=run)
-            except _EvidenceStoreUnavailable:
+            except _EvidenceStoreUnavailable as exc:
+                _log.error("503 evidence store unavailable: %s", evidence_failure(exc))
                 session.rollback()
                 response = _json_response(503, {"error": "evidence store unavailable", "rule_id": "R13"})
         if response.status == 503:
@@ -1069,6 +1143,62 @@ class Gateway:
         except Exception as exc:
             raise _EvidenceStoreUnavailable(str(exc)) from exc
 
+    @staticmethod
+    def _reserve_writer(session):
+        # Reserve before SAVEPOINT reads so concurrent retries queue instead
+        # of trying to upgrade competing SQLite read transactions.
+        if session.get_bind().dialect.name == "sqlite":
+            session.connection().exec_driver_sql("UPDATE evidence_events SET sequence = sequence WHERE 0")
+
+    def _open_run(self, session, headers):
+        from uuid import uuid5, NAMESPACE_URL
+        from sqlalchemy import update
+        from kognita.models import Agent, RunRecord, _RunScope
+        from kognita.authority import _lineage_valid
+        from kognita._fleet import _run_checks
+        from kognita._isolation import _emit
+
+        denied = _json_response(403, {"error": "run unavailable"})
+        name, trigger, checks = _identity(self.client, headers)
+        principal, purpose, extra = _bound_principal(self.client, headers, self.purposes)
+        did = headers.get("delegation_id")
+        if (not did or not name or trigger or checks or extra or headers.get("agent_name") != name
+                or headers.get("principal") != principal or headers.get("purpose") != purpose
+                or any(c.result != CheckResult.PASS for c in _credential_checks(session, name, headers))):
+            return denied
+        # Serialize creation with run rotation. One delegation has one shared budget.
+        session.execute(update(Agent).where(Agent.name == name).values(name=Agent.name))
+        now = self.evidence.clock()
+        snapshot = load_snapshot(session, as_of=now, _evidence=self.evidence, _agent_name=name)
+        agent = snapshot.agents.get(name)
+        grant = next((r[3] for r in snapshot._authority if r[0] == did and r[1] == "delegation"), {})
+        if (not agent or agent.kill_switch or agent.principal != principal or purpose not in (agent.use_cases or [])
+                or not _lineage_valid(did, snapshot._authority, now)
+                or grant.get("_run") or grant.get("_parent")
+                or grant.get("agent") != name or grant.get("human") != principal
+                or grant.get("purpose") != purpose or grant.get("jurisdiction") != self.client.actor_location
+                or any(c.result != CheckResult.PASS for c in _credential_checks(session, name, headers))):
+            _emit(session, self.evidence, name, "RUN_OPEN_DENIED")
+            return denied
+        rid = str(uuid5(NAMESPACE_URL, "kognita:delegation:" + did))
+        if session.get(RunRecord, rid, populate_existing=True):
+            if not session.get(_RunScope, rid, populate_existing=True):
+                return denied
+            bound = _load_run(session, rid)
+            from kognita.tools import _wall_clock_exceeded
+            if (bound.control_state != "live" or _wall_clock_exceeded(bound, now)
+                    or (bound.max_calls is not None and bound.calls_used >= bound.max_calls)):
+                return denied
+        else:
+            bound = Run(id=rid, max_calls=32, wall_clock_seconds=3600, started_at=now)
+        envelope = Envelope(principal=principal, purpose=purpose, agent_name=name,
+                            delegation_id=did, tool="open_run", actor_location=self.client.actor_location)
+        if any(c.result != CheckResult.PASS for c in _run_checks(session, bound, envelope, self.evidence)):
+            return denied
+        response = _json_response(200, {"runId": rid})
+        response.headers["x-kognita-governance"] = "required"
+        return response
+
     def _handle(
         self,
         session: Session,
@@ -1082,12 +1212,28 @@ class Gateway:
         _model_retry: bool = False,
     ) -> GatewayResponse:
         headers = _headers(raw_headers)
+        governed = headers.get("x-kognita-governance") == "required"
         if method.upper() != "POST":
             return _json_response(405, {"error": "the gateway only proxies model calls"})
         try:
             payload = json.loads(body.decode("utf-8")) if body else None
         except (UnicodeDecodeError, json.JSONDecodeError):
             return _json_response(400, {"error": "request body is not JSON"})
+        if path == "/v1/model-approvals":
+            def resolve():
+                self._reserve_writer(session)
+                with session.begin_nested():
+                    return self._model_approval(session, headers, payload)
+            return self._store(resolve)
+        if path == "/v1/runs":
+            if (not governed or payload != {} or self.run or run or _held
+                    or "run_id" in headers or "system_trigger" in headers):
+                return _json_response(400, {"error": "invalid run request"})
+            def allocate():
+                self._reserve_writer(session)
+                with session.begin_nested():
+                    return self._open_run(session, headers)
+            return self._store(allocate)
         if not isinstance(payload, dict) or not isinstance(payload.get("model"), str) or not payload["model"]:
             return _json_response(400, {"error": "request body has no model"})
         if payload.get("stream") is True:
@@ -1151,6 +1297,8 @@ class Gateway:
         # syntax (queries, escapes, traversal, duplicate slashes) fails closed.
         path = path if path.startswith("/") else f"/{path}"
         arguments["_model_path"] = path
+        if governed and headers.get("run_id"):
+            arguments["_governed_run"] = headers["run_id"]
         if path not in _MODEL_PATHS:
             identity_checks.append(Check(
                 check="S5-MODEL-ENDPOINT", citation="S5-MODEL-ENDPOINT",
@@ -1189,6 +1337,12 @@ class Gateway:
                 403, {"error": "run is not bound to this client" if unbound else "run not found"}
             )
 
+        if governed and run is None and self.run is None:
+            from kognita.models import _RunScope
+            if bound_run is None or self._store(lambda: session.get(
+                    _RunScope, bound_run.id, populate_existing=True)) is None:
+                return _json_response(403, {"error": "a host-bound run is required"})
+
         domain = envelope
         if envelope.subject_type == "model":
             domain = replace(envelope, subject_type=None, subject_id=None)
@@ -1207,6 +1361,8 @@ class Gateway:
                 attributes=attributes,
                 classifier=self.classifier,
             )
+        if governed and bound_run is not None:
+            attributes["_signed_model_run"] = bound_run.id
         classification = Classification(attributes.get("classification") or Classification.C1)
         from kognita._fleet import _run_checks
         isolation_checks = self._store(lambda: _run_checks(session, bound_run, envelope, self.evidence))
@@ -1250,6 +1406,8 @@ class Gateway:
         received = False
 
         def finish(response: GatewayResponse) -> GatewayResponse:
+            if governed and response.status in (200, 403) and response.evaluation is not None:
+                response = self._store(lambda: _governed_reply(session, response))
             if received:
                 delivery = {
                     "_delivered": response.response_classifier is not None,
@@ -1402,6 +1560,8 @@ class Gateway:
                 if evaluation.outcome is Outcome.HUMAN_APPROVAL and bound_run is not None:
                     from kognita.tools import _checkpoint, _approval_for_decision
                     approval = _approval_for_decision(session, evaluation.decision_id or 0)
+                    if governed and approval.id in bound_run.approvals_pending:
+                        return finish(_denied(evaluation))
                     self._store(lambda: _checkpoint(session, bound_run,
                         envelope=envelope, evaluation=evaluation, approval_id=approval.id,
                         evidence=self.evidence, kind="gateway", pack=self.pack,
@@ -1417,7 +1577,7 @@ class Gateway:
                         )
                     )
             except _EvidenceStoreUnavailable:
-                if not self._is_degraded(purpose):
+                if governed or not self._is_degraded(purpose):
                     raise
                 self._abandon(session)
                 self._enqueue(
@@ -1446,7 +1606,7 @@ class Gateway:
                 consumed = True
                 self._store(lambda: _save_run(session, bound_run))
         except _EvidenceStoreUnavailable:
-            if not self._is_degraded(purpose):
+            if governed or not self._is_degraded(purpose):
                 raise
             self._abandon(session)
             classification = _degraded_label(
@@ -2228,6 +2388,19 @@ class Gateway:
                     model=model,
                 )
             )
+
+    def _model_approval(self, session, headers, request):
+        from kognita._operator import _decide_hold
+
+        def held(payload, run):
+            return (payload.get("kind") == "gateway"
+                    and payload.get("_gateway_binding") == _gateway_binding(self)
+                    and payload["_gateway_headers"].get("x-kognita-governance") == "required"
+                    and payload["_gateway_headers"].get("run_id") == run.id)
+        answer = _decide_hold(session, headers, request, domain="kognita.model-approval", held=held,
+                              summary=lambda envelope: {"model": envelope.get("subject_id")},
+                              evidence=self.evidence)
+        return _json_response(403, {"error": "approval unavailable"}) if answer is None else _json_response(200, answer)
 
     def _bind_run(
         self, session: Session, headers: Mapping[str, str], run: Run | None

@@ -111,3 +111,12 @@ def test_backup_preserves_class_holds(session, engine, evidence, tmp_path):
         with pytest.raises(RetentionError, match='R11-RECORD-LIVE'):
             store.erase(target, digest, evidence=evidence, actor_id='operator', now=NOW)
     restored.dispose()
+
+
+def test_sqlite_retention_normalizes_offset(session):
+    from datetime import timezone
+    from kognita.models import as_utc
+    stamp = NOW.astimezone(timezone(timedelta(hours=8)))
+    digest = RetentionStore().retain_text(session, "offset example", kind="note", now=stamp)
+    reference = session.get(RetainedReference, (digest, ""))
+    assert as_utc(reference.retained_at) == NOW

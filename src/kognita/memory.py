@@ -82,6 +82,12 @@ def _norm(value: str) -> str:
     return "".join(ch for ch in folded if not ch.isspace() and unicodedata.category(ch) != "Cf")
 
 
+def _bare(value: str) -> str:
+    """Letters and digits only, so quoting, punctuation and accents do not hide a copy."""
+    folded = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", value).casefold())
+    return "".join(ch for ch in folded if unicodedata.category(ch)[0] in "LN")
+
+
 def _same_person(left: str, right: str) -> bool:
     return _norm(left) == _norm(right)
 
@@ -215,7 +221,50 @@ def _events(session: Session) -> list[EvidenceEvent]:
     ).all()
 
 
+def _mounted_client_pairs(session: Session):
+    """Compare signed relationship submissions without copying the vault.
+
+    Standards admission has already verified the evidence chain. Its
+    REQUESTED events bind the exact checkpoints, including refused drafts.
+    Never trust an edited checkpoint or silently ignore a missing one.
+    """
+    from kognita.canonical import canonical_hash
+    from kognita.models import Continuation
+
+    from sqlalchemy import or_
+    tool = EvidenceEvent.payload["envelope"]["tool"].as_string()
+    requests = select(EvidenceEvent.correlation_id).where(
+        EvidenceEvent.event_type == EventType.POLICY_DECISION,
+        or_(tool.in_(("propose", "apply_proposal")), tool.endswith("/propose"),
+            tool.endswith("/apply_proposal")))
+    for event in session.exec(select(EvidenceEvent).where(
+            EvidenceEvent.event_type == EventType.APPROVAL,
+            EvidenceEvent.correlation_id.in_(requests),
+            EvidenceEvent.actor_id == "governance-pdp")):
+        record = event.payload
+        if record.get("action") != "REQUESTED" or "continuation_hash" not in record:
+            continue
+        digest = record["continuation_hash"]
+        row = session.get(Continuation, digest, populate_existing=True) if isinstance(digest, str) else None
+        if row is None or canonical_hash(row.payload) != digest:
+            raise ValueError("MEMORY_STANDARD")
+        envelope = row.payload.get("envelope") or {}
+        if (envelope.get("tool") or "").split("/")[-1] not in ("propose", "apply_proposal"):
+            continue
+        args = envelope.get("arguments") or {}
+        # Older mounted checkpoints predate the explicit route check.
+        # Require the signed relationship shape for those records.
+        payload = args.get("payload")
+        if args.get("kind") != "relationship" or not isinstance(payload, dict) or not {
+                "signature", "client_id", "title", "text", "expires_at"} <= payload.keys():
+            continue
+        if any(not isinstance(payload[field], str) for field in ("client_id", "text", "title")):
+            raise ValueError("MEMORY_STANDARD")
+        yield payload["client_id"], payload["text"], payload["title"]
+
+
 def _client_pairs(session: Session) -> list[tuple[str, str]]:
+    """Each known client id with the text of one record about that client."""
     pairs: list[tuple[str, str]] = []
     for row in session.exec(select(Interaction)).all():
         if isinstance(row.client_id, str) and row.client_id.strip():
@@ -246,30 +295,112 @@ def _client_pairs(session: Session) -> list[tuple[str, str]]:
     return pairs
 
 
-def _contains_client(text: str, ids: set[str], contents: set[str]) -> bool:
-    folded = _norm(text)
-    for client_id in ids:
-        token = _norm(client_id)
-        if token and (folded == token or (len(token) >= 3 and token in folded)):
-            return True
-    for content in contents:
-        token = _norm(content)
-        if not token:
-            continue
-        if folded == token or (len(token) >= 12 and token in folded):
+#: A shorter text says too little to be recognized inside another one.
+_CONTAINED_TEXT = 12
+_CONTAINED_ID = 3
+
+
+def _copies_text(field: str, text: str, *, content: bool) -> bool:
+    """Whether ``field`` repeats client ``text``.
+
+    A short text counts only as the whole of a standard's content. A word
+    such as "Meeting" is also a normal standard id or evidence reference.
+    """
+    for fold in (_norm, _bare):
+        folded, token = fold(field), fold(text)
+        if token and (content and folded == token or len(token) >= _CONTAINED_TEXT and token in folded):
             return True
     return False
 
 
+def _names_client(field: str, client_id: str) -> bool:
+    for fold in (_norm, _bare):
+        folded, token = fold(field), fold(client_id)
+        if token and (folded == token or len(token) >= _CONTAINED_ID and token in folded):
+            return True
+    return False
+
+
+def _fingerprint(kind: str, folded: str) -> str:
+    from hashlib import sha256
+    return sha256(f"signed-relationship-v2\0{kind}\0{folded}".encode()).hexdigest()
+
+
+def _relationship_fingerprints(payload) -> dict:
+    """Digest and length of each field, never the text.
+
+    The length lets a later check hash passages of the same size, so a copy
+    is found inside a longer text. No part of a field gets a digest of its
+    own: digests of short phrases could be guessed one after another.
+    """
+    return {kind: [len(folded), _fingerprint(kind, folded)]
+            for kind, field in (("title", "title"), ("text", "text"), ("client", "client_id"))
+            if (folded := _bare(payload[field]) or _norm(payload[field]))}
+
+
+class _Passages:
+    """Digests of every passage of one length in a standard's fields. Each is computed once."""
+
+    def __init__(self, content: str, others=()) -> None:
+        self._content = _bare(content) or _norm(content)
+        self._others = [_bare(value) or _norm(value) for value in others]
+        self._known: dict[tuple[str, int], frozenset[str]] = {}
+
+    def holds(self, kind: str, size: int, digest: str) -> bool:
+        if (kind, size) not in self._known:
+            self._known[kind, size] = frozenset(
+                _fingerprint(kind, passage) for passage in self._of(kind, size))
+        return digest in self._known[kind, size]
+
+    def _of(self, kind: str, size: int):
+        if len(self._content) == size:
+            yield self._content
+        if kind == "title":
+            return
+        if kind == "client":
+            yield from (field for field in self._others if len(field) == size)
+        if size >= (_CONTAINED_ID if kind == "client" else _CONTAINED_TEXT):
+            for field in (self._content, *self._others):
+                yield from (field[at:at + size] for at in range(len(field) - size + 1))
+
+
+def _signed_relationships(session: Session):
+    """Fingerprints from verified submissions, including those policy refused at once."""
+    attributes = EvidenceEvent.payload["attributes"]
+    for record in session.exec(select(attributes).where(
+            EvidenceEvent.event_type == EventType.POLICY_DECISION,
+            attributes["_signed_relationship"].as_string().is_not(None))):
+        if not isinstance(record, dict) or "_signed_relationship" not in record:
+            continue
+        fingerprints = record["_signed_relationship"]
+        if (not isinstance(fingerprints, dict) or not {"text", "client"} <= fingerprints.keys()
+                or not fingerprints.keys() <= {"title", "text", "client"}):
+            raise ValueError("MEMORY_STANDARD")
+        for kind, value in fingerprints.items():
+            if (not isinstance(value, list) or len(value) != 2 or type(value[0]) is not int or value[0] < 1
+                    or not isinstance(value[1], str) or not re.fullmatch(r"[0-9a-f]{64}", value[1])):
+                raise ValueError("MEMORY_STANDARD")
+            yield kind, value[0], value[1]
+
+
+def _holds_client(session: Session, content: str, others=()) -> bool:
+    """Whether ``content``, or an identifier in ``others``, repeats a known client record."""
+    records = [(client_id, text, "") for client_id, text in _client_pairs(session)]
+    records += _mounted_client_pairs(session)
+    for client_id, text, title in records:
+        if (any(_names_client(field, client_id) for field in (content, *others))
+                or _copies_text(content, text, content=True)
+                or any(_copies_text(field, text, content=False) for field in others)
+                or title and (_bare(title) or _norm(title)) == (_bare(content) or _norm(content))):
+            return True
+    passages = _Passages(content, others)
+    # Read every record: a damaged one must stop the check even after a match.
+    return any([passages.holds(*fingerprint) for fingerprint in _signed_relationships(session)])
+
+
 def _reject_client_standard(session: Session, standard: Standard) -> None:
-    ids: set[str] = set()
-    contents: set[str] = set()
-    for client_id, content in _client_pairs(session):
-        ids.add(client_id)
-        if content:
-            contents.add(content)
-    fields = [standard.standard_id, standard.version, standard.content, standard.usecase_id, *standard.evidence_refs]
-    if any(_contains_client(field, ids, contents) for field in fields):
+    if _holds_client(session, standard.content, (
+            standard.standard_id, standard.version, standard.usecase_id, *standard.evidence_refs)):
         raise ValueError("MEMORY_CLIENT_CONTENT")
 
 
@@ -396,7 +527,23 @@ def _lead(session: Session, usecase_id: str, approver: str, now: datetime) -> No
         raise ValueError("MEMORY_KNOWLEDGE_LEAD")
 
 
-def _deployment_version(session, agent_name: str, usecase_id: str, evidence, approver: str, standard_id: str, standard_version: str) -> str:
+def standard_candidate_digest(session, proposal, *, actor_id):
+    """Preview the deployment for a pending standard without claiming it."""
+    from kognita.assurance.records import owner
+    verify_chain(session)
+    row, _ = _fresh(session, proposal, "institutional_standard")
+    change = row.change
+    name = change["agent_name"]
+    owner(session, name, actor_id)
+    standard = _standard_from(change["body"])
+    if standard.usecase_id != change["usecase_id"] or standard.superseded is not None:
+        raise ValueError("MEMORY_BINDING")
+    _reject_client_standard(session, standard)
+    return _standard_candidate(session, name, standard.usecase_id, standard.standard_id,
+                               standard.version, pending=standard)[2]
+
+
+def _standard_candidate(session, agent_name, usecase_id, standard_id, standard_version, pending=None):
     from kognita.registry import _deployment_hash, get
     agent = get(session, agent_name)
     if agent is None or not isinstance(agent.use_cases, list) or usecase_id not in agent.use_cases:
@@ -412,6 +559,8 @@ def _deployment_version(session, agent_name: str, usecase_id: str, evidence, app
             raise
         raise ValueError("MEMORY_VERSION") from None
     catalog = _catalog(session)
+    if pending is not None:
+        catalog.heads[(usecase_id, standard_id)] = pending
     items = []
     for usecase in agent.use_cases:
         for (owner, _ident), standard in sorted(catalog.heads.items()):
@@ -423,13 +572,8 @@ def _deployment_version(session, agent_name: str, usecase_id: str, evidence, app
                     "usecase_id": usecase,
                 })
     behavior = canonical_json(items)
-    ids: set[str] = set()
-    contents: set[str] = set()
-    for client_id, content in _client_pairs(session):
-        ids.add(client_id)
-        if content:
-            contents.add(content)
-    if _contains_client(behavior, ids, contents):
+    # Dates are Kognita's own. Their digits must not read as a client id.
+    if _holds_client(session, "", [item[key] for item in items for key in ("standard_id", "version", "usecase_id")]):
         raise ValueError("MEMORY_CLIENT_CONTENT")
     if not any(item["standard_id"] == standard_id and item["version"] == standard_version and item["usecase_id"] == usecase_id for item in items):
         raise ValueError("MEMORY_VERSION")
@@ -437,8 +581,18 @@ def _deployment_version(session, agent_name: str, usecase_id: str, evidence, app
     deployment["memory_behavior"] = behavior
     deployment = json.loads(canonical_json(deployment))
     allow = {**(agent.tool_allowlist or {}), "_deployment": deployment}
+    candidate = type(agent).model_validate(agent.model_dump())
+    candidate.tool_allowlist = allow
+    digest = _deployment_hash(candidate, deployment)
+    return agent, allow, digest
+
+
+def _deployment_version(session, agent_name: str, usecase_id: str, evidence, approver: str, standard_id: str, standard_version: str) -> str:
+    agent, allow, digest = _standard_candidate(session, agent_name, usecase_id, standard_id, standard_version)
+    from kognita.assurance.disclosures import require_packet
+    from kognita.assurance.records import events
+    require_packet(events(session, agent.name, _verify_empty=True), agent.owner_exec, digest, evidence.clock())
     agent.tool_allowlist = allow
-    digest = _deployment_hash(agent, deployment)
     previous = agent.deployment_hash
     agent.deployment_hash = digest
     session.add(agent)
@@ -449,7 +603,7 @@ def _deployment_version(session, agent_name: str, usecase_id: str, evidence, app
         payload={
             "action": "DEPLOYMENT_APPROVED", "agent": agent.name, "deployment_hash": digest,
             "previous_deployment_hash": previous, "standard_version": standard_version,
-            "memory_behavior": behavior, "citation": "S1-DEPLOYMENT",
+            "memory_behavior": allow["_deployment"]["memory_behavior"], "citation": "S1-DEPLOYMENT",
             "_identity": {**agent.model_dump(mode="json"), "deployment_hash": digest},
         },
     )

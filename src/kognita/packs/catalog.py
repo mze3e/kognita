@@ -23,7 +23,7 @@ from typing import Any
 from kognita.canonical import canonical_hash
 from kognita.envelope import Envelope
 from kognita.exceptions import KognitaError
-from kognita.policy import PolicySet, read_policy_set
+from kognita.policy import PolicyLanguageError, PolicySet, read_policy_set
 from kognita.rules import Evaluator, build_registry
 
 #: The five templates, named as the 0.4 roadmap names them.
@@ -91,6 +91,14 @@ def manifest_bytes(files: Mapping[str, bytes]) -> bytes:
         for path in sorted(files)
     ]
     return canonical_json(manifest).encode("utf-8")
+
+
+def _policies(name: str, path: str | Path) -> PolicySet:
+    """The policy files of a pack or an overlay. A rejected rule rejects the pack."""
+    try:
+        return read_policy_set(path)
+    except PolicyLanguageError as exc:
+        raise PackError(f"{name}: {exc}") from exc
 
 
 def _safe_rel(rel: str) -> bool:
@@ -205,6 +213,14 @@ class Pack:
     rule_overlays: tuple[Mapping[str, Evaluator], ...] = ()
     clock: Callable[[], datetime] = _utc_now
 
+    def __post_init__(self):
+        """A control pack may restrict the built-in verification audiences."""
+        from kognita.verification import widened_statuses
+        for rule in self.policies.rules:
+            if rule.rule_type == "CONTENT_POLICY" and "validator_audiences" in rule.rule:
+                if widened_statuses(rule.rule["validator_audiences"]):
+                    raise PackError(f"{self.name}: {rule.id} would widen claim audiences")
+
     @property
     def policy_dir(self) -> Path:
         return self.root / "policy"
@@ -305,8 +321,10 @@ def _load_directory(
     rule_overlays: tuple[Mapping[str, Evaluator], ...],
 ) -> Pack:
     meta = _meta((root / "pack.toml").read_bytes(), root)
+    if origin != "domain" and any(key in meta for key in ("facts", "ontology", "covers")):
+        raise PackError("Domain controls require scoped activation")
     read_pack_files(root)
-    policies = read_policy_set(root / "policy")
+    policies = _policies(root.name, root / "policy")
     return Pack(
         name=str(meta["name"]),
         version=str(meta["version"]),
@@ -363,7 +381,7 @@ def resolve_pack(
     if pack.name != name:
         raise PackError(f"pack directory {name!r} declares name {pack.name!r}")
     if overlay is not None:
-        extra = read_policy_set(overlay)
+        extra = _policies(name, overlay)
         pack = replace(pack, policies=merge_policy_sets(pack.policies, extra))
     return pack
 

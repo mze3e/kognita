@@ -60,6 +60,15 @@ def _expire_holds(session, agent_name, evidence, at):
     session.flush()
 
 
+def _exact_hold(evaluation):
+    """Whether a retry keeps the pending approval instead of opening another."""
+    from kognita.vocabulary import CheckResult
+    envelope = evaluation.envelope
+    return bool((envelope.tool == "model_call" and envelope.arguments.get("_governed_run"))
+                or evaluation.attributes.get("_signed_tool_run")
+                or any(c.check == "KOGNOS-WRITE" and c.result == CheckResult.PASS for c in evaluation.checks))
+
+
 def _resume(session, evaluation, evidence, at):
     """Atomically spend an exact, live approval; all other checks still apply."""
     from dataclasses import replace
@@ -68,7 +77,13 @@ def _resume(session, evaluation, evidence, at):
     from kognita.envelope import Check
     if evaluation.outcome != Outcome.HUMAN_APPROVAL:
         return evaluation
-    row = session.get(_ApprovalContinuation, evaluation.envelope_hash)
+    if _exact_hold(evaluation):
+        # Acquire SQLite's writer reservation even when the first hold
+        # does not exist yet. Keep it through record() and checkpointing.
+        session.execute(update(_ApprovalContinuation).where(
+            _ApprovalContinuation.envelope_hash == evaluation.envelope_hash
+        ).values(consumed=_ApprovalContinuation.consumed).execution_options(synchronize_session=False))
+    row = session.get(_ApprovalContinuation, evaluation.envelope_hash, populate_existing=True)
     if row is None:
         return evaluation
     approval = session.get(Approval, row.approval_id)
@@ -238,6 +253,7 @@ def mark(
     approval: Approval,
     *,
     approver_id: str,
+    signature: str | None = None,
     evidence: EvidenceWriter,
     correlation_id: str,
     reason: str | None = None,
@@ -262,9 +278,11 @@ def mark(
         raise ApprovalError(f"approval {approval.id} expired at {expiry.isoformat()}")
 
     approver_id = _identity(approver_id)
+    _verify_mounted_approver(session, approval, approver_id, signature)
     requester = _identity(approval.requester_id)
     # Compare canonical identities, including on pre-existing approval rows.
-    if requester == approver_id:
+    from kognita.memory import _same_person
+    if _same_person(requester, approver_id):
         raise ApprovalError(
             f"approval {approval.id}: requester and approver must differ (separation of duties)"
         )
@@ -296,6 +314,7 @@ def confirm(
     approval: Approval,
     *,
     approver_id: str,
+    signature: str | None = None,
     evidence: EvidenceWriter,
     correlation_id: str,
     reason: str | None = None,
@@ -315,9 +334,11 @@ def confirm(
             f"approval {approval.id} is not in MARKED state (current: {ApprovalStatus(approval.status).value})"
         )
     approver_id = _identity(approver_id)
+    _verify_mounted_approver(session, approval, approver_id, signature)
     requester = _identity(approval.requester_id)
     marker = _identity(approval.approver_id)
-    if len({requester, marker, approver_id}) != 3:
+    from kognita.memory import _norm
+    if len({_norm(requester), _norm(marker), _norm(approver_id)}) != 3:
         raise ApprovalError(
             f"approval {approval.id}: the confirming party must differ from "
             "the requester and the marker"
@@ -355,11 +376,52 @@ def confirm(
     return approval
 
 
+def approval_challenge(approval, actor):
+    """Canonical bytes for a human signature over one exact approval."""
+    from kognita.canonical import canonical_json
+    return canonical_json(dict(action="kognita.grant", actor=actor,
+        approval_id=approval.id, decision_id=approval.decision_id,
+        envelope_hash=approval.envelope_hash, requester=approval.requester_id)).encode()
+
+
+def _verify_mounted_approver(session, approval, name, signature):
+    from kognita.models import GovernanceDecision
+    decision = session.get(GovernanceDecision, approval.decision_id)
+    if not decision or not any(c.get("check") == "KOGNOS-WRITE" and c.get("result") == "pass"
+                               for c in decision.checks):
+        return
+    _verify_human(session, approval, name, signature, approval_challenge(approval, name))
+
+
+def _verify_human(session, approval, name, signature, challenge):
+    from kognita.models import Agent, GovernanceDecision
+    from kognita.memory import _same_person
+    decision = session.get(GovernanceDecision, approval.decision_id)
+    if not decision:
+        raise ApprovalError("APPROVAL-IDENTITY: missing decision")
+    if any(_same_person(name, agent) for agent in session.exec(select(Agent.name))):
+        raise ApprovalError("APPROVAL-IDENTITY: an agent cannot approve")
+    if any(_same_person(name, actor or "") for actor in
+           (decision.principal, decision.agent_name, approval.requester_id)):
+        raise ApprovalError("APPROVAL-IDENTITY: an independent human is required")
+    try:
+        import json
+        import os
+        from kognita.signing import _crypto
+        keys = json.loads(os.environ["KOGNITA_APPROVER_KEYS"])
+        _, _, public = _crypto()
+        public.from_public_bytes(bytes.fromhex(keys[name])).verify(
+            bytes.fromhex(signature), challenge)
+    except Exception as exc:
+        raise ApprovalError("APPROVAL-IDENTITY: authenticated signature required") from exc
+
+
 def grant(
     session: Session,
     approval: Approval,
     *,
     approver_name: str,
+    signature: str | None = None,
     evidence: EvidenceWriter,
     correlation_id: str,
     reason: str | None = None,
@@ -384,6 +446,7 @@ def grant(
             session,
             approval,
             approver_id=approver_name,
+            signature=signature,
             evidence=evidence,
             correlation_id=correlation_id,
             reason=reason,
@@ -397,10 +460,29 @@ def grant(
         raise ApprovalError(
             f"approval {approval.id}: a grant must name the approver"
         )
-    if name == (approval.requester_id or "").strip():
+    from kognita.memory import _same_person
+    if _same_person(name, approval.requester_id or ""):
         raise ApprovalError(
             f"approval {approval.id}: the approver must differ from the requester"
         )
+    _verify_mounted_approver(session, approval, name, signature)
+    from kognita.models import GovernanceDecision, RunRecord
+    decision = session.get(GovernanceDecision, approval.decision_id)
+    attributes = decision.attributes if decision else {}
+    domain = ("kognita.tool-approval" if "_signed_tool_run" in attributes else
+              "kognita.model-approval" if decision and decision.tool == "model_call"
+              and "_signed_model_run" in attributes else None)
+    if domain:
+        held_run = attributes["_signed_model_run"] if domain == "kognita.model-approval" else (
+            attributes["_signed_tool_run"]["run"])
+        from kognita.canonical import canonical_json
+        run = session.get(RunRecord, held_run, populate_existing=True)
+        if not run or not run.continuation_hash or approval.id not in run.approvals_pending:
+            raise ApprovalError("APPROVAL-IDENTITY: missing checkpoint")
+        signed = dict(action="grant", actor=name, approvalId=str(approval.id), runId=run.id,
+                      checkpoint=run.continuation_hash)
+        challenge = canonical_json({"domain": domain, **signed}).encode()
+        _verify_human(session, approval, name, signature, challenge)
     return _transition(
         session,
         approval,

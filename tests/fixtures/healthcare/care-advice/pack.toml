@@ -1,0 +1,8 @@
+name = "care-advice"
+version = "1.0.0"
+purposes = ["CARE"]
+files = ["policy/approval.yaml"]
+ontology = "clinical-advice"
+
+[facts]
+clinician_approved = "boolean"

@@ -1,0 +1,9 @@
+id: patient-consent
+regime: INVENTED_CARE
+rule_type: REQUIRES_FLAG
+citation: "Invented rule: no patient record is read without recorded consent for that purpose."
+effective_from: "2020-01-01T00:00:00+00:00"
+rule:
+  flags:
+    - consent_for_purpose
+  on_violation: fail

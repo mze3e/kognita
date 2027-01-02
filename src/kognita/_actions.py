@@ -46,6 +46,9 @@ def _stop(*, agent=None, run=None, delegation=None):
 def _bounded(fn, *, seconds, agent, run, delegation, cancel=None, _authority=(), _check=None, _lifecycle=None):
     """Return an outcome; cancellation is confirmed only by the transport."""
     if seconds <= 0:
+        if _lifecycle is not None:
+            _lifecycle['settled'] = Event()
+            _lifecycle['settled'].set()
         return 'timeout', None
     done, stop = Event(), Event()
     if _lifecycle is not None:
@@ -153,12 +156,14 @@ def _finish_action(session, action_id, evidence, *, _lifecycle=None, _commit=Tru
     from kognita.models import _PendingAction
     row = session.get(_PendingAction, action_id)
     if row is not None and _lifecycle and not (
-            _lifecycle['settled'].is_set() or _lifecycle.get('canceled')):
+            _lifecycle.get('settled', Event()).is_set() or _lifecycle.get('canceled')):
         with _lock:
             _uncertain.setdefault(session.get_bind(), {})[action_id] = _lifecycle
         evidence.emit(session, correlation_id=action_id, event_type=EventType.INTERVENTION,
                       actor_type=ActorType.SYSTEM, actor_id='governance-pdp',
                       payload={'action': '_action_uncertain', 'run_id': row.run_id,
+                               **({'local_read_inode': _lifecycle['local_read_inode']}
+                                  if 'local_read_inode' in _lifecycle else {}),
                                'citation': 'S6C-RECOVER'})
         session.commit()
         return
@@ -173,6 +178,11 @@ def _finish_action(session, action_id, evidence, *, _lifecycle=None, _commit=Tru
                                'citation': 'S6C-RECOVER'})
         if _commit:
             session.commit()
+        if _commit and _lifecycle and _lifecycle.get('local_read_inode'):
+            try:
+                _read_lock_path(session.get_bind(), action_id).unlink(missing_ok=True)
+            except OSError:
+                pass  # Already settled. A leftover lock file cannot authorize an action.
         with _lock:
             _uncertain.get(session.get_bind(), {}).pop(action_id, None)
 
@@ -184,12 +194,32 @@ def _reconcile_actions(session, run_id, evidence):
     # completion or explicit transport confirmation can settle this barrier.
     rows = session.exec(select(_PendingAction.id).where(
         _PendingAction.run_id == run_id).limit(100)).all()
+    cleanup = []
     for action_id in rows:
         with _lock:
             lifecycle = _uncertain.get(session.get_bind(), {}).get(action_id)
-        if lifecycle and (lifecycle['settled'].is_set() or lifecycle.get('canceled')):
+        if ((lifecycle and (lifecycle['settled'].is_set() or lifecycle.get('canceled')))
+                or (not lifecycle and _local_read_stopped(session, action_id, run_id))):
+            if not lifecycle or lifecycle.get('local_read_inode'):
+                cleanup.append(_read_lock_path(session.get_bind(), action_id))
             _finish_action(session, action_id, evidence, _lifecycle=lifecycle, _commit=False)
     session.flush()
+    if cleanup:
+        # Recovery can be committed by the caller. Rollback must preserve proof.
+        from sqlalchemy import event
+        transaction = session.get_transaction()
+
+        def remove_settled(current):
+            if current.get_transaction() is not transaction or current.in_nested_transaction():
+                return
+            for path in cleanup:
+                if path is not None:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+        event.listen(session, "after_commit", remove_settled, once=True)
 
 
 def _recover(session, steps, evidence, correlation_id, registry=None):
@@ -230,3 +260,67 @@ def _recover(session, steps, evidence, correlation_id, registry=None):
                       actor_type=ActorType.SYSTEM, actor_id='governance-pdp',
                       payload={'action': 'compensation', 'compensating_action_id': step['id'],
                                'name': step['name'], 'outcome': outcome, 'citation': 'S6C-RECOVER'})
+
+
+def _read_lock_path(engine, action_id):
+    """Only file-backed SQLite has a local, operator-owned storage directory."""
+    from pathlib import Path
+    from hashlib import sha256
+    db = engine.url.database
+    if engine.dialect.name != 'sqlite' or not db or db == ':memory:' or engine.url.query:
+        return None
+    database = Path(db).resolve(strict=True)
+    digest = sha256(bytes(database) + b"\0" + action_id.encode()).hexdigest()
+    return database.with_name(f'.kognita-read-{digest}')
+
+
+def _local_read_lease(engine, action_id, lifecycle):
+    """The worker owns the descriptor until it has left the vault lock."""
+    import os
+    if os.name != "posix":
+        return None
+    import fcntl
+    path = _read_lock_path(engine, action_id)
+    if path is None:
+        return None
+    stream = path.open('xb')
+    try:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = os.fstat(stream.fileno())
+        lifecycle['local_read_inode'] = [info.st_dev, info.st_ino]
+        return stream
+    except BaseException:
+        stream.close()
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _local_read_stopped(session, action_id, run_id):
+    """A missing, replaced or still locked file never proves settlement."""
+    import os
+    from sqlmodel import select
+    from kognita.models import EvidenceEvent
+    if os.name != "posix":
+        return False
+    import fcntl
+    events = session.exec(select(EvidenceEvent).where(
+        EvidenceEvent.correlation_id == action_id,
+        EvidenceEvent.event_type == EventType.INTERVENTION,
+        EvidenceEvent.actor_type == ActorType.SYSTEM,
+        EvidenceEvent.actor_id == 'governance-pdp'))
+    proofs = [e.payload.get('local_read_inode') for e in events
+              if e.payload.get('action') == '_action_uncertain' and e.payload.get('run_id') == run_id]
+    if len(proofs) != 1 or not proofs[0]:
+        return False
+    try:
+        path = _read_lock_path(session.get_bind(), action_id)
+        if path is None or path.is_symlink():
+            return False
+        with path.open('rb') as stream:
+            info = os.fstat(stream.fileno())
+            if [info.st_dev, info.st_ino] != proofs[0]:
+                return False
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+    except OSError:
+        return False

@@ -232,3 +232,64 @@ def test_damaged_standard_fails_closed(ready, evidence):
     session.flush()
     with pytest.raises(ValueError, match="MEMORY_STANDARD"):
         current_standard(session, "house-view", usecase_id="advice", now=NOW)
+
+
+def test_preview_pending_standard_matches_approved_deployment(ready, evidence):
+    from kognita.assurance.disclosures import configure_scope, Scope, Packet, OutputTest, record_packet
+    from kognita.memory import standard_candidate_digest
+    from kognita.registry import get
+    session = ready
+    scope = configure_scope(session, "advisor", Scope(eu="provider", outputs=("text",),
+        classification_ref="review", australia="outside"), evidence=evidence, actor_id="owner")
+    proposal = propose_standard(session, _standard(), evidence=evidence, correlation_id="new",
+        proposer_id="reviewer", agent_name="advisor", usecase_id="advice", now=NOW)
+    digest = standard_candidate_digest(session, proposal, actor_id="owner")
+    before = get(session, "advisor").deployment_hash
+    assert digest != before
+    with pytest.raises(ValueError):
+        standard_candidate_digest(session, proposal, actor_id="knowledge-lead")
+    approval = dict(evidence=evidence, approver_id="knowledge-lead", actor_type=ActorType.HUMAN, now=NOW)
+    # Memory reports one opaque code, so no packet detail reaches the approver.
+    with pytest.raises(ValueError, match="^MEMORY_INVALID$"):
+        with session.begin_nested():
+            approve_standard(session, proposal, correlation_id="early", **approval)
+    assert get(session, "advisor").deployment_hash == before
+    test = OutputTest(exception_ref="exception", safety_ref="verified", assessed_at=NOW, valid_until=LATER)
+    record_packet(session, "advisor", Packet(scope_event=scope, candidate_digest=digest,
+        tests={"text": test}), evidence=evidence, actor_id="owner")
+    approve_standard(session, proposal, evidence=evidence, correlation_id="approved",
+        approver_id="knowledge-lead", actor_type=ActorType.HUMAN, now=NOW)
+    assert get(session, "advisor").deployment_hash == digest
+
+
+GOOD = {"title": [7, "a" * 64], "text": [40, "b" * 64], "client": [3, "c" * 64]}
+
+
+@pytest.mark.parametrize("damage", [
+    [], ["a" * 64] * 3, "text", {}, {"text": GOOD["text"]}, {"client": GOOD["client"]}, {**GOOD, "note": GOOD["text"]},
+    *({**GOOD, kind: value} for kind in GOOD for value in (
+        None, "a" * 64, [40], [40, "b" * 63], [40, "B" * 64], [40, "b" * 65], [40, "z" * 64], [40, None],
+        [0, "b" * 64], [-1, "b" * 64], [True, "b" * 64], ["40", "b" * 64], [40.0, "b" * 64], [40, "b" * 64, 1])),
+])
+def test_damaged_relationship_fingerprints_stop_every_standard(ready, evidence, damage):
+    def record(value):
+        evidence.emit(ready, correlation_id="c", event_type=EventType.POLICY_DECISION, actor_type=ActorType.SYSTEM,
+                      actor_id="governance-pdp", payload={"attributes": {"_signed_relationship": value}})
+    record(GOOD)
+    propose_standard(ready, _standard(), evidence=evidence, correlation_id="s", proposer_id="reviewer",
+                     usecase_id="advice", agent_name="advisor", now=NOW)
+    record(damage)
+    with pytest.raises(ValueError, match="MEMORY_STANDARD"):
+        propose_standard(ready, _standard("2"), evidence=evidence, correlation_id="s", proposer_id="reviewer",
+                         usecase_id="advice", agent_name="advisor", now=NOW)
+
+
+def test_fingerprints_of_symbols_and_short_text_stay_exact():
+    from kognita.memory import _Passages, _relationship_fingerprints
+    marks = _relationship_fingerprints({"title": " ", "text": "??", "client_id": "A7"})
+    assert set(marks) == {"text", "client"}
+    def found(content, others=()):
+        return {kind for kind, value in marks.items() if _Passages(content, others).holds(kind, *value)}
+    assert found("? ?") == {"text"} and found("a-7") == {"client"} and found("", ["A.7"]) == {"client"}
+    assert found("Is it so ??") == found("A7 plan") == found("plan", ["??", "A77"]) == set()
+

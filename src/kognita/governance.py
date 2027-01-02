@@ -23,6 +23,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Callable, Sequence
+from weakref import WeakKeyDictionary
 
 from sqlalchemy import inspect as sa_inspect
 from sqlmodel import Session, select
@@ -79,9 +80,43 @@ class PolicySnapshot:
     _authority: tuple = ()
     _usage: dict = field(default_factory=dict)
     _assurance: dict = field(default_factory=dict)
+    _domains: Any = None
 
     def effective(self, at: datetime) -> tuple[Policy, ...]:
         return tuple(p for p in self.policies if p.is_effective(at))
+
+
+#: Host enrollment of the managed domain set, by engine. See kognita.packs.ingress.
+_DOMAIN_INGRESS: Any = WeakKeyDictionary()
+_CONTROL_STREAM = "controls:activation:v1"
+
+
+@dataclass(frozen=True)
+class _Unbound:
+    """Signed controls are active and this process was never enrolled to apply them."""
+
+    def checks(self, envelope: Envelope, at: datetime) -> list[Check]:
+        return [Check(check="DOMAIN-UNBOUND", regime="INTERNAL",
+                      citation="DOMAIN-UNBOUND", result=CheckResult.FAIL)]
+
+    def resumed(self, digest: Any) -> _Unbound:
+        return self
+
+
+def _load_domains(session: Session, agents: dict[str, Agent], authority: tuple) -> Any:
+    # The dialect outlives a pool dispose and is shared by option engines.
+    ingress = _DOMAIN_INGRESS.get(session.get_bind().engine.dialect)
+    if ingress is not None:
+        return ingress(session, agents, authority)
+    from kognita.models import EvidenceEvent
+    latest = session.exec(select(EvidenceEvent.payload).where(
+        EvidenceEvent.correlation_id == _CONTROL_STREAM
+    ).order_by(EvidenceEvent.sequence.desc()).limit(1)).first()
+    if latest is None:
+        return None
+    change = latest.get("change")
+    # Only a recorded withdrawal of every control leaves nothing to apply.
+    return None if isinstance(change, dict) and change.get("after") == {} else _Unbound()
 
 
 def load_snapshot(session: Session, *, as_of: datetime | None = None,
@@ -107,10 +142,12 @@ def load_snapshot(session: Session, *, as_of: datetime | None = None,
     from kognita.authority import _load
     from kognita._limits import _load_usage
     from kognita.assurance.runtime import load_state
+    authority = _load(session, _agent_name, at, _evidence)
     return PolicySnapshot(
+        _domains=_load_domains(session, agents, authority) if _load_assurance else None,
         _assurance=load_state(session, agents, at) if _load_assurance else {},
         _usage=_load_usage(session, agents, at),
-        _authority=_load(session, _agent_name, at, _evidence),
+        _authority=authority,
         policies=policies,
         agents=agents,
         revocations=load_revocations(session, at),
@@ -312,6 +349,8 @@ def decide(
         drill_checks(envelope, snapshot.drill_dues, register=usecases, at=at)
     )
     checks.extend(circuit_breaker_checks(envelope, snapshot.policies, attrs, at))
+    if snapshot._domains is not None:
+        checks.extend(snapshot._domains.checks(envelope, at))
 
     context = RuleContext(
         envelope=envelope, attributes=attrs, subjects=subject_rows, as_of=at
@@ -405,6 +444,8 @@ def _standing_checks(
     )
     checks.extend(drill_checks(envelope, snapshot.drill_dues, register=usecases, at=at))
     checks.extend(circuit_breaker_checks(envelope, snapshot.policies, attrs, at))
+    if snapshot._domains is not None:
+        checks.extend(snapshot._domains.checks(envelope, at))
     return [
         check
         for check in _pin_policy_hashes(checks, snapshot.policies)
@@ -700,6 +741,26 @@ def record(
         evaluation = replace(evaluation, attributes=attrs,
             envelope_hash=envelope_hash(evaluation.envelope, attrs, evaluation.checks))
     envelope = evaluation.envelope
+
+    # The run update already holds SQLite's writer reservation. Reuse only
+    # the exact live hold after all current policy checks have run.
+    from kognita.approvals import _exact_hold
+    if create_approval and evaluation.outcome == Outcome.HUMAN_APPROVAL and _exact_hold(evaluation):
+        from dataclasses import replace
+        from kognita.models import _ApprovalContinuation, as_utc
+        from kognita.vocabulary import ApprovalStatus
+        binding = session.get(_ApprovalContinuation, evaluation.envelope_hash, populate_existing=True)
+        if binding and not binding.consumed and binding.agent_name == envelope.agent_name:
+            prior = session.get(Approval, binding.approval_id, populate_existing=True)
+            if (prior and prior.envelope_hash == evaluation.envelope_hash
+                    and prior.requester_id == envelope.principal
+                    and prior.status in (ApprovalStatus.PENDING, ApprovalStatus.MARKED)
+                    and (prior.expires_at is None or as_utc(prior.expires_at) > at)):
+                original = session.get(GovernanceDecision, prior.decision_id)
+                evidence.emit(session, correlation_id=evaluation.request_id,
+                    event_type=EventType.APPROVAL, actor_id="governance-pdp",
+                    payload={"action": "PENDING_RETRY", "approval_id": prior.id})
+                return replace(evaluation, request_id=original.request_id, decision_id=original.id)
 
     decision = GovernanceDecision(
         request_id=evaluation.request_id,

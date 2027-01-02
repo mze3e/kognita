@@ -13,6 +13,8 @@ engine means answering "was this allowed?" incorrectly.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import lru_cache
+from sqlalchemy import bindparam
 from typing import Any
 
 from sqlalchemy import (
@@ -90,10 +92,26 @@ def _nullable_utc_column() -> Column:
 
 
 def as_utc(value: datetime | None) -> datetime | None:
-    """Attach UTC to a naive datetime read back from a backend that dropped it."""
+    """The same instant in UTC. A naive datetime is one a backend stripped of UTC.
+
+    Hashes and day limits are taken from the result, so an offset the author
+    wrote must not survive: the stored row comes back in UTC.
+    """
     if value is None:
         return None
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+@lru_cache(maxsize=64)
+def _effective_query(model):
+    # Cache only SQL structure. Always reload rows and bind a fresh time.
+    when = bindparam("effective_at", type_=UtcDateTime())
+    return select(model).where(
+        model.effective_from <= when,
+        or_(model.effective_to.is_(None), model.effective_to > when),
+    ).execution_options(populate_existing=True)
 
 
 def in_force(session: Any, model: type[Any], at: datetime) -> list[Any]:
@@ -108,12 +126,7 @@ def in_force(session: Any, model: type[Any], at: datetime) -> list[Any]:
     when = as_utc(at)
     if when is None:
         return []
-    rows = session.exec(
-        select(model).where(
-            model.effective_from <= when,
-            or_(model.effective_to.is_(None), model.effective_to > when),
-        ).execution_options(populate_existing=True)
-    ).all()
+    rows = session.exec(_effective_query(model), params={"effective_at": when}).all()
     return [row for row in rows if row.is_effective(when)]
 
 

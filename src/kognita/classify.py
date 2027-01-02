@@ -33,6 +33,8 @@ DEFAULT_INDICATORS: tuple[tuple[str, Classification], ...] = (
     (r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Classification.C2),
     (r"\b[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}\b", Classification.C2),
     (r"\b[A-Z]{2}-[A-Z]{2}-\d{4,}\b", Classification.C2),
+    # Singapore NRIC and FIN shape. The check letter is not verified.
+    (r"\b[STFGMstfgm]\d{7}[A-Za-z]\b", Classification.C2),
     (r"\+\d[\d\s().-]{7,}\d", Classification.C2),
     (r"\b(?:\d[ -]*?){13,16}\b", Classification.C2),
 )
@@ -50,7 +52,7 @@ FLOOR_CONFIDENCE = 0.50
 #: ``version`` changes when the patterns or this scale change, so a recorded
 #: decision names the classifier that produced it.
 PATTERN_MODEL = "pattern"
-PATTERN_VERSION = "1"
+PATTERN_VERSION = "2"
 
 
 @dataclass

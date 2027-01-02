@@ -37,7 +37,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable, Mapping, Sequence
 
@@ -1109,6 +1109,9 @@ def run_governed(
         run_id=None if run is None else run.id,
     )
 
+    if evaluation.request_id != resumed.request_id and evaluation.approval_required:
+        # Exact mounted retry. Keep the original interaction and checkpoint.
+        return ToolRun(evaluation=evaluation, data=None, approval_required=True)
     if evaluation.approval_required and already_granted is not None:
         evaluation = _restore_sandbox(session, evaluation, evidence, at)
 
@@ -1293,6 +1296,9 @@ def continue_run(
             recheck.append(Check(check="S2-CREDENTIAL", citation="S2-CREDENTIAL",
                                  regime="INTERNAL", result=CheckResult.FAIL))
         snapshot = load_snapshot(session, as_of=at, _evidence=evidence, _agent_name=envelope.agent_name or "")
+        if snapshot._domains is not None:
+            # The secret is never retained. The held digest is matched to a live credential.
+            snapshot = replace(snapshot, _domains=snapshot._domains.resumed(digest))
         attributes = dict(evaluation.attributes)
         usecases = _governing_register(session, as_of=at)
         if payload.get("kind") in ("retrieval", "gateway"):

@@ -421,7 +421,9 @@ def test_policy_maps_are_intersected_and_unknown_keys_grant_nothing(store):
         rule={"validator_audiences": {"INFERRED": ["client", "rm"], "VERIFIED": ["client", "rm"]}},
     ))
     session.flush()
-    assert release_claim(session, "c1", evidence=writer, interaction_id="i1", usecase_id="u1", audience="client").result == CheckResult.PASS
+    # A stored row that names more than the built-in table adds nothing to it.
+    assert release_claim(session, "c1", evidence=writer, interaction_id="i1", usecase_id="u1", audience="client").check == "C7-AUDIENCE"
+    assert release_claim(session, "c1", evidence=writer, interaction_id="i1", usecase_id="u1", audience="rm").result == CheckResult.PASS
     session.add(Policy(
         regime="INTERNAL", rule_type="CONTENT_POLICY", citation="Narrow map",
         rule={"validator_audiences": {"INFERRED": ["rm"], "VERIFIED": ["rm"]}},
@@ -501,3 +503,45 @@ def test_a_producer_with_no_recorded_model_call_is_not_pinned(store):
     )
     assert unpinned.check == "C7-PIN"
     assert _verify(store).check == "C7-RECORDED"
+
+
+WIDER = [("BLOCKED", "client"), ("BLOCKED", "rm"), ("UNVERIFIED", "rm"), ("CONFLICTING", "client"),
+         ("STALE", "rm"), ("INFERRED", " Client ")]
+
+
+@pytest.mark.parametrize("status, audience", WIDER)
+def test_policy_load_and_stored_rows_never_widen_an_audience(store, tmp_path, status, audience):
+    from kognita.cli import main
+    from kognita.verification import _table_for
+
+    source = tmp_path / "wide.yaml"
+    text = f"""id: status.wide
+regime: INTERNAL
+rule_type: CONTENT_POLICY
+citation: Status audiences
+effective_from: 2026-01-01T00:00:00+00:00
+rule:
+  validator_audiences:
+    VERIFIED: [client]
+    {status}: ["{audience}"]
+"""
+    source.write_text(text)
+    _, findings = parse_rule(parse_yaml(text), source="wide.yaml")
+    assert [item.message for item in findings] == [
+        f"validator_audiences may not widen the audiences for {status}"]
+    database = tmp_path / "policy.db"
+    assert main(["policy", "load", str(source), "--db", f"sqlite:///{database}"]) == 1
+    # The same rule already in the store, or passed straight to the evaluator, widens nothing.
+    session, _ = _prepare(store, tier=1, verifier="")
+    rule = {"validator_audiences": {"VERIFIED": ["client"], status: [audience]}}
+    policy = Policy(regime="INTERNAL", rule_type="CONTENT_POLICY", citation="Old row", rule=rule)
+    session.add(policy)
+    session.flush()
+    table = _table_for(session)
+    assert table.pop("VERIFIED") == {"client"}
+    assert not any(table.values())
+    checks = content_policy(policy, RuleContext(
+        Envelope("rm", "u1", "release"),
+        attributes={"validator_status": status, "audience": audience},
+    ))
+    assert [item.result for item in checks] == [CheckResult.FAIL]
