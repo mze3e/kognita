@@ -4,7 +4,7 @@
 
 **Current Status:** 0.10.0 is the current source release. The 0.3 to 0.6 items below are released, and the 0.7 trust-and-resilience controls are released in 0.7.0. The 0.8 runtime-assurance controls are implemented; package publication is verified separately in the release record. Starting from a foundation of fail-closed decisions, cited policies, and tamper-evident evidence, we build outward to become the standard way organizations safely deploy agentic systems.
 
-**Last revised:** 8 November 2026. See [Decision Log](#decision-log) for what changed and why.
+**Last revised:** 29 December 2026. See [Decision Log](#decision-log) for what changed and why.
 
 ---
 
@@ -163,6 +163,8 @@ The guidelines are principles-based and proportionate. Kognita supplies enforcem
 ---
 
 ## Release Timeline
+
+**29 December planning addendum:** 1.0 RC1 remains planned; proposed **1.0 RC2 Accountability Chain** follows RC1, before 1.0. Both candidate dates are TBD. The historical timeline below is unchanged.
 
 **15 November planning addendum:** A proposed **Agent Execution Interoperability and Assurance** milestone follows 0.8 and precedes 1.0, with timing **TBD** pending maintainer review. The historical timeline below remains unchanged until the release plan is approved; the 0.8.x queue is test-first hardening, not an additional committed release.
 
@@ -1206,11 +1208,34 @@ A12 now includes ESMA and RBI-RAAI evidence mappings. Remaining acceptance check
 
 ---
 
+## 1.0 RC2 "Accountability Chain" (Proposed)
+
+**Timeline:** TBD, after RC1 and before 1.0 (Q2 2028); no change to RC1 or release dates. **Status:** proposed, not implemented. See [December 2026 source and gap mapping](control-frameworks.md#december-2026-ai-value-chain-accountability-and-jurisdictional-assurance-proposal-watch). MeitY's consultation informs design; China's draft law and US S. 6088 are watch items, not default mandates.
+
+The test is whether an examiner can connect the parties and assessed responsibilities to the exact authorization, governed action, authoritative outcome and any verified remediation. Reuse the evidence chain, authority records, use-case/agent register, A1–A12, E2/E3/E7 and RC1 recourse. Do not build another graph database, identity provider, legal engine or case-management system.
+
+- [ ] **RC2-1 — Multi-party accountability assignments (P1):** record stable party IDs and externally assessed roles (developer, model provider, integrator, deployer, operator, authorizing principal), responsibility scope, use case/deployment, evidence reference, approving owner and effective version/window. Link to manifest/dependency and decision evidence; distinguish declared, verified, disputed and unknown assignments. Never calculate liability from a role. **Acceptance:** action-time reports resolve evidenced parties even after ownership changes; missing, tampered or conflicting assignments remain visible.
+- [ ] **RC2-2 — Material modification and role reassessment (P1):** reuse use-case revision, A4/A6 and E4. Bind institution-supplied materiality/role-change assessment to exact previous and candidate deployment/context digests, modification type (e.g. fine-tuning, integration, repurposing), assessor and review/rollback references. Invalidate old assessments for new bindings; no automatic determination of provider status. **Acceptance:** when an owner-configured gate requires it, missing/stale/mismatched assessment for a material purpose, integration, model behavior or risk change blocks activation or release of held work. Historical evidence remains reconstructable.
+- [ ] **RC2-3 — Cross-organization action and remediation linkage (P1):** extend E7 acceptance, not the delegation algorithm. Link verified A2 parent assertions, pinned grant/delegation/decision IDs and executed operation/authoritative outcome receipt to RC2-1 roles. Reuse E2 action states, A3 outcomes, RC1 recourse and PWM complaint/outcome references to link verified review/correction/disposition to the original action and accountable party. **Acceptance:** prove a scoped human→external agent→internal worker→decision→action→outcome chain, including revoked authority, missing/tampered/cross-scope proof, interruption and key rotation. Missing receipts cannot mean success; acknowledgment cannot mean resolution. Do not duplicate PWM complaint/liability semantics or store grievance text.
+- [ ] **RC2-4 — Jurisdictional role/risk overlays (P1):** extend A12 and use-case materiality with versioned source, legal status, jurisdiction, confirmed effective dates, deployment/actor role, institution-approved applicability/risk class, evidence and exceptions. Permit a labeled report-only MeitY consultation mapping. **China watch (P2):** add a China-specific profile only once authoritative provisions and applicability are verified. **Acceptance:** historical reports preserve version and assessment; unknown, missing, external and not-applicable evidence are distinct. Draft overlays cannot activate policy; no invented risk tiers or compliance certification.
+- [ ] **RC2-5 — Infrastructure provenance and jurisdictional attestation (P2, conditional watch):** first confirm enactment and applicable implementing rules or approved institutional requirement. If a distinct gap remains, extend A7/A9/A10 evidence with trusted supplier/infrastructure provenance, deployment/region, externally assessed hardware-transfer/license status, authoritative reference, issue/expiry and revocation, bound to deployment and policy. **Acceptance (if activated):** missing, expired, wrong-region, wrong-deployment or untrusted proof fails a configured gate; unknown applicability/evidence is explicit. Kognita does not track chips, compute location or decide export legality.
+
+### Definition of Done
+
+- [ ] RC1 acceptance complete or dependencies explicitly recorded; reuse its evidence contracts.
+- [ ] Deliver/test RC2-1–RC2-4 generic evidence capabilities with proposal-only mappings labeled, or record justified boundary/defer decisions.
+- [ ] Re-evaluate China and US watch items against authoritative texts and current implementation before enabling any specific profile or RC2-5 gate; document deferral if no applicable requirement or distinct gap is established.
+- [ ] End-to-end acceptance reconstructs action-time roles, authority, policy, actual result and remediation (including missing/unknown evidence and historical versions), without storing raw external credentials or grievance content. Preserve chain verification, fail-closed configured policies and core dependency/import contracts.
+- [ ] Publish evidence schema, documentation and negative/point-in-time test results. No universal default restrictions or claims of legal compliance.
+
+---
+
 ## 1.0 "Production Ready"
 
 **Timeline:** Q2 2028
 
 - **RC1 complete:** the [1.0 RC1](#10-rc1-regulatory-evidence-planned) definition of done is met
+- **RC2 accountability acceptance (proposed):** complete the [1.0 RC2](#10-rc2-accountability-chain-proposed) definition of done or record justified deferrals and watch-item dispositions.
 - **Benchmarks:** decision latency p50 and p99, evidence write throughput, gateway overhead, resume time; published with hardware specs
 - **Docs rewrite:** lead with the problem ("prove an AI request was allowed before any data moved"), scenarios by industry, glossary, honest comparison with content guardrails and AI gateways
 - **Ten single-file examples**, each runnable in under five minutes and tested in CI, including the AI gateway, the MCP proxy, a policy-only YAML deployment, an approval workflow, and an evidence audit
@@ -1291,6 +1316,10 @@ Projects assessed in September 2026 and the reason each was not adopted. "Idea o
 ---
 
 ## Decision Log
+
+**29 December 2026: Proposed RC2 Accountability Chain**
+- Keep the existing, planned RC1 regulatory evidence and RBI recourse scope unchanged. Add proposed RC2 for accountable roles, reviewed material changes, cross-organization authority/action/outcome linkage and jurisdictional overlays, with conditional infrastructure attestation.
+- MeitY's 24 December consultation is the primary design input. China's first-review draft and US enrolled S. 6088 are watch items pending verified operative provisions/applicability. Reuse A1–A12, E2/E3/E7 and RC1/PWM recourse. No new release date, version bump or default legal enforcement.
 
 **15 November 2026: Proposed agent execution interoperability assurance**
 - Consolidated technical findings from Code Mode, MCP, durable agent runtimes, skill/plugin supply chains, intent-derived authorization and model-harness evaluation into test-first 0.8.x hardening and proposed Agent Execution Interoperability and Assurance acceptance criteria.
