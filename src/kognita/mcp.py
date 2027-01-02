@@ -1087,9 +1087,9 @@ class McpProxy:
             )
         if mount is not None or authenticated_backend:
             if not references or not isinstance(result.data, _BackendPayload):
-                return self._unavailable(rpc_id)
+                return self._unavailable(_EvidenceStoreUnavailable(rpc_id=rpc_id))
             if not isinstance(result.data.result, dict):
-                return self._unavailable(rpc_id)
+                return self._unavailable(_EvidenceStoreUnavailable(rpc_id=rpc_id))
             result.data.result["_meta"] = {"governance": {
                 **references,
                 "citations": [c.citation for c in evaluation.basis()],

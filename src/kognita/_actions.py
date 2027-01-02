@@ -156,7 +156,7 @@ def _finish_action(session, action_id, evidence, *, _lifecycle=None, _commit=Tru
     from kognita.models import _PendingAction
     row = session.get(_PendingAction, action_id)
     if row is not None and _lifecycle and not (
-            _lifecycle['settled'].is_set() or _lifecycle.get('canceled')):
+            _lifecycle.get('settled', Event()).is_set() or _lifecycle.get('canceled')):
         with _lock:
             _uncertain.setdefault(session.get_bind(), {})[action_id] = _lifecycle
         evidence.emit(session, correlation_id=action_id, event_type=EventType.INTERVENTION,

@@ -12,7 +12,7 @@ import pytest
 
 from kognita._fleet import _run_checks
 from kognita.envelope import Envelope
-from kognita.mcp import _servers_from_config
+from kognita.mcp import BackendServer, _servers_from_config
 from kognita.tools import Run
 from test_mcp import _call, _proxy
 from test_mcp_client_argument_scope import _delegated
@@ -233,3 +233,40 @@ def test_backend_list_is_strict(monkeypatch):
                   [{"name": "vault", "kognos": {}, "url": "https://b.example/mcp"}], [{"name": "a/b", "kognos": {}}]):
         with pytest.raises(ConfigError):
             _servers_from_config(value, mount_factory=lambda _config: object())
+
+
+class _NonDictResultMount:
+    """A mount whose call reply is not a dict, as a buggy integration might send."""
+
+    def admits(self, envelope, bare):
+        return True
+
+    def call(self, env, bare, release, refs, *, read_stop, authorize, client_id):
+        return ["not-a-dict"]
+
+
+def test_mount_reply_that_is_not_a_dict_refuses_with_a_structured_503(session, evidence, engine):
+    """A malformed mount reply must not crash the proxy with an AttributeError.
+
+    Regression test: ``_unavailable`` requires an ``_EvidenceStoreUnavailable``
+    instance (it reads ``exc.__cause__`` and ``exc.rpc_id``); passing the raw
+    ``rpc_id`` instead raised ``AttributeError`` rather than returning 503.
+    """
+    did, credential = _delegated(session, evidence)
+    run = Run()
+    _run_checks(session, run, Envelope(principal="alice", purpose="COLLABORATION",
+        tool="read_note", agent_name="dossier-agent", delegation_id=did), evidence)
+    session.commit()
+    servers = (BackendServer(name="notes", url="https://notes.example/mcp", mount=_NonDictResultMount()),)
+    proxy = _proxy(engine, evidence, None, servers=servers)
+
+    response = proxy.handle(
+        "POST",
+        "/mcp",
+        {"agent_name": "dossier-agent", "agent_credential": credential, "delegation_id": did, "run_id": run.id},
+        _call(arguments={"client_id": "123"}),
+        session=session,
+    )
+
+    assert response.status == 503
+    assert json.loads(response.body)["error"]["message"] == "evidence store unavailable"
